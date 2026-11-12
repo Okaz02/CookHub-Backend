@@ -311,7 +311,7 @@ async function readConflicts(connection) {
  * @returns {Promise<{status: 'empty'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
 async function mergeFork({
-    label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, message, beforeCommit, afterCommit
+    label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, proposalMessage, message, beforeCommit, afterCommit
 }) {
     if (!isAutoCommitEnabled()) {
         throw Object.assign(new Error('Merging requires DOLT_AUTO_COMMIT'), { status: 503 });
@@ -334,7 +334,7 @@ async function mergeFork({
         await connection.query(`USE \`${databaseName}/${branch}\``);
         await connection.beginTransaction();
         await applyChanges(connection, parentRecipeId, changes);
-        await commitAs(connection, message, proposerAuthor);
+        await commitAs(connection, proposalMessage, proposerAuthor);
         await connection.commit();
         await connection.query(`USE \`${databaseName}\``);
 

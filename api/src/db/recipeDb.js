@@ -295,6 +295,7 @@ async function mergePullRequest(pullRequest, mergerId, message) {
         baseCommit: pullRequest.source_base_commit,
         proposerId: pullRequest.user_id,
         mergerId,
+        proposalMessage: `Proposal #${pullRequest.id}: ${pullRequest.title}`,
         message,
         beforeCommit: async (connection) => {
             if (!await finishPullRequest(connection, pullRequest.id, 'merged')) {
