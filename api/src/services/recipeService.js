@@ -63,6 +63,9 @@ function toRecipe(row, viewerId = null) {
         is_fork: row.parent_recipe_id != null,
         parent_recipe_id: row.parent_recipe_id ?? null,
         stars_count: Number(row.stars_count),
+        versions_count: Number(row.versions_count ?? 0),
+        arrangements_count: Number(row.arrangements_count ?? 0),
+        last_change: row.last_change ?? null,
         created_at: row.created_at,
         updated_at: row.updated_at
     };
@@ -81,20 +84,25 @@ function toCommit(row) {
     };
 }
 
-function sameTools(a, b) {
-    return a.length === b.length && a.every((tool) => b.includes(tool));
+function sameSet(a, b) {
+    return a.length === b.length && a.every((item) => b.includes(item));
 }
 
-// A fork that changes servings or tools is labelled a "port"; anything else is an arrangement.
-function toVariant(row, tools, parentRow, parentTools) {
+// A fork that changes servings, heat sources or tools is labelled a "port"; anything else is an arrangement.
+function toVariant(row, setup, parentRow, parentSetup) {
     if (row.parent_recipe_id == null) {
         return 'original';
     }
     if (!parentRow) {
         return 'arrange';
     }
-    return row.servings !== parentRow.servings || !sameTools(tools, parentTools) ? 'port' : 'arrange';
+    const changed = row.servings !== parentRow.servings
+        || !sameSet(setup.heat_sources, parentSetup.heat_sources)
+        || !sameSet(setup.tools, parentSetup.tools);
+    return changed ? 'port' : 'arrange';
 }
+
+const NO_SETUP = { heat_sources: [], tools: [] };
 
 async function requireRecipe(recipeId, viewerId, permission, action) {
     const row = await recipeDb.getRecipeRow(recipeId);
@@ -123,17 +131,18 @@ async function getRecipeDetail(recipeId, viewerId = null) {
     const detail = await recipeDb.getRecipeDetail(recipeId);
     const parentRow = detail.parent_recipe_id != null ? await recipeDb.getRecipeRow(detail.parent_recipe_id) : null;
     const visibleParent = parentRow && toPermissions(parentRow, viewerId).pull ? parentRow : null;
-    const parentTools = visibleParent
+    const parentSetup = visibleParent
         ? (await recipeContentDb.listToolsByRecipeIds([visibleParent.recipe_id])).get(visibleParent.recipe_id)
-        : [];
+        : NO_SETUP;
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
 
     return {
         ...toRecipe(detail, viewerId),
+        heat_sources: detail.heat_sources,
         tools: detail.tools,
         ingredients: detail.ingredients,
         steps: detail.steps,
-        variant: toVariant(detail, detail.tools, visibleParent, parentTools),
+        variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
             ? { id: visibleParent.recipe_id, title: visibleParent.title, owner: toOwner(visibleParent) }
             : null,
@@ -149,7 +158,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
 
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = createRecipeSchema.assert(payload ?? {});
-    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `Create recipe: ${recipe.title}`);
+    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
 
@@ -160,12 +169,12 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
 
     const { recipeId: forkId, commit } = await recipeDb.forkRecipe(
         userId, parent.recipe_id, { title: input.title, visibility },
-        `Arrange ${parent.username}/${parent.title}`
+        `アレンジ: ${parent.username}さんの「${parent.title}」から`
     );
     return { ok: true, commit, data: await getRecipeDetail(forkId, userId) };
 }
 
-async function applyUpdate(userId, recipeId, payload, defaultMessage) {
+async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind = 'update') {
     const existing = await recipeDb.getRecipeDetail(recipeId);
     const { commit_message, ...recipe } = updateRecipeSchema.assert({
         title: existing.title,
@@ -174,7 +183,9 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage) {
         servings: existing.servings,
         ...payload
     });
-    const { commit } = await recipeDb.updateRecipe(recipeId, userId, recipe, commit_message || defaultMessage(recipe));
+    const { commit } = await recipeDb.updateRecipe(
+        recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind
+    );
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
@@ -184,7 +195,7 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
-    return applyUpdate(userId, recipeId, input, (recipe) => `Update recipe: ${recipe.title}`);
+    return applyUpdate(userId, recipeId, input, (recipe) => `レシピを更新: ${recipe.title}`);
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
@@ -196,17 +207,18 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     if (!snapshot) {
         throw httpError(404, 'その時点のレシピが見つかりません');
     }
-    const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
+    const { title, description, thumbnail, servings, heat_sources, tools, ingredients, steps } = snapshot;
 
     return applyUpdate(
-        userId, recipeId, { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
-        (recipe) => `Restore ${recipe.title} to ${commitId.slice(0, 7)}`
+        userId, recipeId, { title, description, thumbnail, servings, heat_sources, tools, ingredients, steps, commit_message },
+        (recipe) => `以前の作り方に戻す: ${recipe.title}（${commitId.slice(0, 7)}）`,
+        'restore'
     );
 }
 
 async function deleteCheckedRecipe(userId, recipeId) {
     const existing = await requireAdmin(recipeId, userId, '削除');
-    const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `Delete recipe: ${existing.title}`);
+    const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `レシピを削除: ${existing.title}`);
     return { ok: true, commit, data: { id: existing.recipe_id } };
 }
 
@@ -215,12 +227,31 @@ async function listPopularRecipes(viewerId = null) {
 }
 
 async function searchRecipes(query, viewerId = null) {
-    const { q, limit } = searchQuerySchema.assert(query ?? {});
-    return toRecipeList(await recipeDb.searchRecipes(q, viewerId, limit), viewerId);
+    const { q, heat, tools, limit } = searchQuerySchema.assert(query ?? {});
+    return toRecipeList(await recipeDb.searchRecipes({ q, heat, tools: tools ?? null }, viewerId, limit), viewerId);
+}
+
+const ACTIVE_DAYS = 30;
+
+async function listActiveRecipes(viewerId = null) {
+    return toRecipeList(await recipeDb.listActiveRecipes(ACTIVE_DAYS, LIST_LIMIT), viewerId);
+}
+
+function toEvent(row) {
+    return {
+        id: row.id,
+        kind: row.kind,
+        message: row.message,
+        commit: row.commit_hash,
+        created_at: row.created_at,
+        actor: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
+        recipe: { id: row.recipe_id, title: row.title, thumbnail: row.thumbnail }
+    };
 }
 
 async function listFeed(userId) {
-    return toRecipeList(await recipeDb.listFeed(userId, LIST_LIMIT), userId);
+    const rows = await recipeDb.listFeed(userId, LIST_LIMIT);
+    return { ok: true, data: rows.map(toEvent) };
 }
 
 async function listRecipesOfUser(username, viewerId = null) {
@@ -351,11 +382,11 @@ async function getCheckedRecipeFamily(recipeId, viewerId = null) {
 
     const nodes = [...rowsById.values()].filter(isVisible).map((row) => {
         const parent = rowsById.get(row.parent_recipe_id) ?? null;
-        const tools = toolsById.get(row.recipe_id);
+        const setup = toolsById.get(row.recipe_id);
         return {
             ...toRecipe(row, viewerId),
-            tools,
-            variant: toVariant(row, tools, parent, parent ? toolsById.get(parent.recipe_id) : []),
+            ...setup,
+            variant: toVariant(row, setup, parent, parent ? toolsById.get(parent.recipe_id) : NO_SETUP),
             tree_parent_id: nearestVisibleAncestorId(row)
         };
     });
@@ -483,7 +514,7 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     }
 
     const result = await recipeDb.mergePullRequest(
-        pullRequest, userId, commit_message || `Merge proposal #${prId}: ${pullRequest.title}`
+        pullRequest, userId, commit_message || `提案を取り込み: ${pullRequest.title}（${pullRequest.username}さん）`
     );
     if (result.status === 'empty') {
         throw httpError(409, '取り込む変更がありません');
@@ -522,6 +553,7 @@ module.exports = {
     restoreCheckedRecipe,
     deleteCheckedRecipe,
     listPopularRecipes,
+    listActiveRecipes,
     searchRecipes,
     listFeed,
     listRecipesOfUser,

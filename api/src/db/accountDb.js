@@ -122,6 +122,19 @@ async function setFollow(followerId, followeeId, following) {
     }
 }
 
+async function searchAccounts(query, limit) {
+    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url
+         FROM accounts a
+         WHERE a.is_active AND a.username LIKE ?
+         ORDER BY a.username = ? DESC, a.username
+         LIMIT ?`,
+        [pattern, query, limit]
+    );
+    return rows;
+}
+
 async function listFollowing(userId) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url
@@ -140,6 +153,7 @@ module.exports = {
     getAccountStats,
     setFollow,
     listFollowing,
+    searchAccounts,
     getAccountByUsername,
     getAccountCredentialsByUsername,
     insertAccessToken,

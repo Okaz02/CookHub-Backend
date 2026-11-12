@@ -22,6 +22,9 @@ const RECIPE_SELECT = `
            a.username,
            a.avatar_url,
            (SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id) AS stars_count,
+           (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS versions_count,
+           (SELECT COUNT(*) FROM recipes ch WHERE ch.parent_recipe_id = r.recipe_id AND ch.visibility = 'public') AS arrangements_count,
+           (SELECT ev.message FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id ORDER BY ev.id DESC LIMIT 1) AS last_change,
            ${collaboratorIdsColumn('r')} AS collaborator_ids
     FROM recipes r
     JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
@@ -66,30 +69,76 @@ function escapeLike(value) {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-async function searchRecipes(query, viewerId, limit) {
-    const pattern = `%${escapeLike(query)}%`;
+// heat: works with any of these heat sources. tools: needs nothing outside this set (null = no filter).
+async function searchRecipes({ q, heat, tools }, viewerId, limit) {
+    const conditions = [VISIBLE_TO];
+    const params = [...visibleParams(viewerId)];
+
+    if (q) {
+        const pattern = `%${escapeLike(q)}%`;
+        conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
+            OR EXISTS (SELECT 1 FROM recipe_ingredients i WHERE i.recipe_id = r.recipe_id AND i.name LIKE ?))`);
+        params.push(pattern, pattern, pattern, pattern);
+    }
+    if (heat.length > 0) {
+        conditions.push("EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'heat' AND t.name IN (?))");
+        params.push(heat);
+    }
+    if (tools !== null && tools.length > 0) {
+        conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool' AND t.name NOT IN (?))");
+        params.push(tools);
+    } else if (tools !== null) {
+        conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");
+    }
+
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
-         WHERE ${VISIBLE_TO}
-           AND (rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
-                OR EXISTS (SELECT 1 FROM recipe_ingredients i WHERE i.recipe_id = r.recipe_id AND i.name LIKE ?))
+         WHERE ${conditions.join(' AND ')}
          ORDER BY stars_count DESC, r.updated_at DESC
          LIMIT ?`,
-        [...visibleParams(viewerId), pattern, pattern, pattern, pattern, limit]
+        [...params, limit]
+    );
+    return rows;
+}
+
+const RECENT_ACTIVITY = `(
+    (SELECT COUNT(*) FROM recipe_events ae WHERE ae.recipe_id = r.recipe_id AND ae.created_at > NOW() - INTERVAL ? DAY)
+    + (SELECT COUNT(*) FROM recipes ac WHERE ac.parent_recipe_id = r.recipe_id AND ac.created_at > NOW() - INTERVAL ? DAY))`;
+
+async function listActiveRecipes(days, limit) {
+    const [rows] = await pool.query(
+        `${RECIPE_SELECT}
+         WHERE r.visibility = 'public' AND ${RECENT_ACTIVITY} > 0
+         ORDER BY ${RECENT_ACTIVITY} DESC, r.updated_at DESC
+         LIMIT ?`,
+        [days, days, days, days, limit]
     );
     return rows;
 }
 
 async function listFeed(userId, limit) {
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
-         JOIN account_follows f ON f.followee_id = r.owner_id AND f.follower_id = ?
+        `SELECT e.id, e.recipe_id, e.kind, e.message, e.commit_hash, e.created_at,
+                a.user_id, a.username, a.avatar_url,
+                rc.title, rc.thumbnail
+         FROM recipe_events e
+         JOIN account_follows f ON f.followee_id = e.actor_id AND f.follower_id = ?
+         JOIN accounts a ON a.user_id = e.actor_id
+         JOIN recipes r ON r.recipe_id = e.recipe_id
+         JOIN recipe_contents rc ON rc.recipe_id = e.recipe_id
          WHERE r.visibility = 'public'
-         ORDER BY r.updated_at DESC
+         ORDER BY e.id DESC
          LIMIT ?`,
         [userId, limit]
     );
     return rows;
+}
+
+async function recordEvent(connection, { recipeId, actorId, kind, message, commit }) {
+    await connection.query(
+        'INSERT INTO recipe_events (recipe_id, actor_id, kind, message, commit_hash) VALUES (?, ?, ?, ?, ?)',
+        [recipeId, actorId, kind, message.slice(0, 255), commit]
+    );
 }
 
 async function listRecipesByOwner(ownerId, viewerId) {
@@ -131,7 +180,7 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message) 
         );
         await content.writeContent(connection, result.insertId, recipeContent);
         return result.insertId;
-    });
+    }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, commit: created }));
     return { recipeId, commit };
 }
 
@@ -151,17 +200,22 @@ async function forkRecipe(ownerId, parentRecipeId, { title, visibility }, messag
             'UPDATE recipes SET base_commit = ? WHERE recipe_id = ?',
             [forkCommit ?? await content.headCommit(connection), forkId]
         );
+        await recordEvent(connection, { recipeId: forkId, actorId: ownerId, kind: 'arrange', message, commit: forkCommit });
     });
     return { recipeId, commit };
 }
 
-async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message) {
+async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update') {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
             [visibility ?? null, recipeId]
         );
         await content.writeContent(connection, recipeId, recipeContent);
+    }, async (connection, result, updated) => {
+        if (updated) {
+            await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, commit: updated });
+        }
     });
     return { commit };
 }
@@ -169,7 +223,7 @@ async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent },
 async function deleteRecipe(recipeId, actorId, message) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         await content.deleteContent(connection, recipeId);
-        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators']) {
+        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators', 'recipe_events']) {
             await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
         }
         await connection.query(
@@ -295,7 +349,7 @@ async function mergePullRequest(pullRequest, mergerId, message) {
         baseCommit: pullRequest.source_base_commit,
         proposerId: pullRequest.user_id,
         mergerId,
-        proposalMessage: `Proposal #${pullRequest.id}: ${pullRequest.title}`,
+        proposalMessage: `提案: ${pullRequest.title}`,
         message,
         beforeCommit: async (connection) => {
             if (!await finishPullRequest(connection, pullRequest.id, 'merged')) {
@@ -306,6 +360,7 @@ async function mergePullRequest(pullRequest, mergerId, message) {
             await connection.query('UPDATE recipe_pull_requests SET merged_commit_hash = ? WHERE id = ?', [commit, pullRequest.id]);
             await connection.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit, pullRequest.source_recipe_id]);
             await connection.query('UPDATE recipes SET updated_at = NOW() WHERE recipe_id = ?', [pullRequest.target_recipe_id]);
+            await recordEvent(connection, { recipeId: pullRequest.target_recipe_id, actorId: mergerId, kind: 'merge', message, commit });
         }
     });
 }
@@ -327,6 +382,7 @@ module.exports = {
     getRecipeRow,
     getRecipeDetail,
     listPopularRecipes,
+    listActiveRecipes,
     searchRecipes,
     listFeed,
     listRecipesByOwner,

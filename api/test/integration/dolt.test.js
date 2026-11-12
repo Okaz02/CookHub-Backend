@@ -47,6 +47,7 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         description: '定番',
         thumbnail: null,
         servings: 2,
+        heat_sources: ['IH', 'ガス'],
         tools: ['鍋'],
         ingredients: [
             { id: null, name: 'じゃがいも', amount: 3, unit: '個' },
@@ -173,6 +174,40 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.equal((await recipeDb.getRecipeDetail(target)).description, '定番');
         const [branches] = await admin.query('SELECT name FROM dolt_branches');
         assert.deepEqual(branches.map((row) => row.name), ['main']);
+    });
+
+    await t.test('heat sources and tools are versioned separately and searchable', async () => {
+        const detail = await recipeDb.getRecipeDetail(parentId);
+        assert.deepEqual(detail.heat_sources, ['IH', 'ガス']);
+        assert.deepEqual(detail.tools, ['鍋']);
+
+        const { recipeId: microwave } = await recipeDb.createRecipe(
+            3, { visibility: 'public', ...original, title: 'レンジ肉じゃが', heat_sources: ['電子レンジ'], tools: ['耐熱ボウル'] }, 'create'
+        );
+        const ids = async (filters) => (await recipeDb.searchRecipes({ q: '', heat: [], tools: null, ...filters }, null, 50))
+            .map((row) => row.recipe_id);
+
+        assert.ok((await ids({ heat: ['IH'] })).includes(parentId));
+        assert.ok(!(await ids({ heat: ['IH'] })).includes(microwave));
+        assert.ok((await ids({ tools: ['鍋', 'フライパン'] })).includes(parentId));
+        assert.ok(!(await ids({ tools: ['フライパン'] })).includes(parentId));
+        assert.ok((await ids({ q: 'じゃがいも', heat: ['電子レンジ'] })).includes(microwave));
+    });
+
+    await t.test('events feed the activity counts, the follow feed and the active ranking', async () => {
+        const row = await recipeDb.getRecipeRow(parentId);
+        assert.ok(Number(row.versions_count) >= 4);
+        assert.equal(Number(row.arrangements_count), 1);
+        assert.ok(row.last_change);
+
+        await admin.query('INSERT INTO account_follows (follower_id, followee_id) VALUES (3, 1)');
+        const feed = await recipeDb.listFeed(3, 50);
+        assert.ok(feed.length > 0);
+        assert.ok(feed.every((event) => event.user_id === 1));
+        assert.ok(feed.some((event) => event.kind === 'merge'));
+
+        const active = await recipeDb.listActiveRecipes(30, 50);
+        assert.equal(active[0].recipe_id, parentId);
     });
 
     await t.test('concurrent writes produce separate commits', async () => {

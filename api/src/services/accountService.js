@@ -11,9 +11,11 @@ const {
     getAccountByUsername,
     updateAvatar,
     getAccountStats,
-    setFollow
+    setFollow,
+    searchAccounts
 } = require('../db/accountDb');
 const { registerSchema, loginSchema, profileUpdateSchema } = require('../schemas/accountSchemas');
+const { userSearchSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const config = require('../config');
 
@@ -118,7 +120,13 @@ async function followAccount(userId, username, following) {
     return { ok: true, data: { following } };
 }
 
+async function searchUsers(query) {
+    const { q, limit } = userSearchSchema.assert(query ?? {});
+    return { ok: true, data: await searchAccounts(q, limit) };
+}
+
 module.exports = {
+    searchUsers,
     getProfile,
     updateProfile,
     followAccount,

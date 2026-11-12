@@ -69,6 +69,7 @@ const recipeFields = {
     description: optionalText(),
     thumbnail: optionalUrl(512),
     servings: type('string | number | null').pipe(trimToNull, toNumber).to('1 <= number.integer <= 99 | null').default(null),
+    heat_sources: requiredText(100).array().atMostLength(10).optional(),
     tools: requiredText(100).array().atMostLength(30).optional(),
     ingredients: ingredientSchema.array().optional(),
     steps: stepSchema.array().optional(),
@@ -90,9 +91,22 @@ const forkSchema = type({
     visibility: visibility().default('private')
 });
 
+const csv = () => type('string')
+    .pipe((value) => value.split(',').map((item) => item.trim()).filter(Boolean))
+    .to(type('string <= 100').array().atMostLength(30));
+
+// tools present (even empty) means "only recipes needing nothing outside this set".
 const searchQuerySchema = type({
-    q: type('string.trim').to('1 <= string <= 100'),
+    q: type('string.trim').to('string <= 100').default(''),
+    heat: csv().default(''),
+    'tools?': csv(),
     limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 100').default(50)
+}).narrow((query, ctx) => query.q !== '' || query.heat.length > 0 || query.tools !== undefined
+    || ctx.mustBe('a search with a keyword or a filter'));
+
+const userSearchSchema = type({
+    q: type('string.trim').to('1 <= string <= 100'),
+    limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 50').default(20)
 });
 
 const pullRequestSchema = type({
@@ -135,6 +149,7 @@ module.exports = {
     updateRecipeSchema,
     forkSchema,
     searchQuerySchema,
+    userSearchSchema,
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,

@@ -11,10 +11,12 @@ CREATE TABLE recipe_contents (
     PRIMARY KEY (recipe_id)
 );
 
+-- kind: heat = heat sources the recipe works with (IH, gas, ...), tool = equipment it needs.
 CREATE TABLE recipe_tools (
-    recipe_id INT          NOT NULL,
-    name      VARCHAR(100) NOT NULL,
-    PRIMARY KEY (recipe_id, name)
+    recipe_id INT                    NOT NULL,
+    kind      ENUM('heat', 'tool')   NOT NULL,
+    name      VARCHAR(100)           NOT NULL,
+    PRIMARY KEY (recipe_id, kind, name)
 );
 
 CREATE TABLE recipe_ingredients (

@@ -1,10 +1,14 @@
 const express = require('express');
 const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
-const { getProfile, updateProfile, followAccount } = require('../services/accountService');
+const { getProfile, updateProfile, followAccount, searchUsers } = require('../services/accountService');
 const { listRecipesOfUser } = require('../services/recipeService');
 
 const router = express.Router();
+
+router.get('/', asyncHandler(async (req, res) => {
+    res.status(200).json(await searchUsers(req.query));
+}));
 
 router.patch('/me', requireAuth, asyncHandler(async (req, res) => {
     res.status(200).json(await updateProfile(req.account.user_id, req.body));

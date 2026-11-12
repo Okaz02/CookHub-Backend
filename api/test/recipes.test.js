@@ -26,11 +26,11 @@ const recipes = {
 };
 
 const contents = {
-    1: { tools: ['鍋'], ingredients: [{ id: 'l1', name: '砂糖', amount: 10, unit: 'g' }], steps: [] }
+    1: { heat_sources: ['IH'], tools: ['鍋'], ingredients: [{ id: 'l1', name: '砂糖', amount: 10, unit: 'g' }], steps: [] }
 };
 
 function detail(id) {
-    return { ...recipes[id], ...(contents[id] ?? { tools: [], ingredients: [], steps: [] }), latest_commit: null };
+    return { ...recipes[id], ...(contents[id] ?? { heat_sources: [], tools: [], ingredients: [], steps: [] }), latest_commit: null };
 }
 
 const accounts = { tanaka: { user_id: 10, username: 'tanaka' }, c: { user_id: 20, username: 'c' } };
@@ -56,7 +56,7 @@ mockModule('db/accountDb.js', {
     getAccountStats: async () => ({ proposals_merged: 3, proposals_closed: 1 })
 });
 mockModule('db/recipeContentDb.js', {
-    listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, ['鍋']])),
+    listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { heat_sources: ['IH'], tools: ['鍋'] }])),
     readContent: async (executor, id, commit) => (commit ? { ...detail(id), description: 'old' } : detail(id)),
     listCommits: async () => [{ commit_hash: 'head', message: 'm', committer: 'c', date: 'd' }],
     getCommit: async (recipeId, hash) => (
@@ -205,6 +205,7 @@ test('以前の版に戻せるのはメンバーだけで、公開範囲は変�
     const { recipe } = state.updates.at(-1);
     assert.equal(recipe.description, 'old');
     assert.equal(recipe.ingredients[0].id, 'l1');
+    assert.deepEqual(recipe.heat_sources, ['IH']);
     assert.equal(recipe.visibility, undefined);
 });
 
@@ -255,7 +256,7 @@ test('共同編集者は自分で抜けられるが、他のメンバーは外�
     assert.ok(!collaborators.has('4:20'));
 });
 
-test('検索語は必須', async () => {
+test('検索は検索語か絞り込みのどちらかが必要', async () => {
     assert.equal((await app.call('GET', '/recipes/search?q=')).status, 400);
 });
 

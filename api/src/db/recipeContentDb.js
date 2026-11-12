@@ -13,6 +13,15 @@ const LINE_TABLES = {
 
 const VERSIONED_TABLES = ['recipe_contents', 'recipe_tools', 'recipe_ingredients', 'recipe_steps'];
 
+// API field per recipe_tools.kind.
+const TOOL_KINDS = { heat: 'heat_sources', tool: 'tools' };
+
+function splitTools(rows) {
+    const split = { heat_sources: [], tools: [] };
+    rows.forEach((row) => split[TOOL_KINDS[row.kind]].push(row.name));
+    return split;
+}
+
 const LINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function asOf(commitHash) {
@@ -34,7 +43,7 @@ async function readContent(executor, recipeId, commitHash = null) {
     }
 
     const [[tools], [ingredients], [steps]] = await Promise.all([
-        executor.query(`SELECT name FROM recipe_tools${asOf(commitHash)} WHERE recipe_id = ? ORDER BY name`, params),
+        executor.query(`SELECT kind, name FROM recipe_tools${asOf(commitHash)} WHERE recipe_id = ? ORDER BY name`, params),
         executor.query(
             `SELECT line_id AS id, name, amount, unit FROM recipe_ingredients${asOf(commitHash)}
              WHERE recipe_id = ? ORDER BY sort_order, line_id`,
@@ -47,7 +56,7 @@ async function readContent(executor, recipeId, commitHash = null) {
         )
     ]);
 
-    return { ...info[0], tools: tools.map((row) => row.name), ingredients, steps };
+    return { ...info[0], ...splitTools(tools), ingredients, steps };
 }
 
 async function listToolsByRecipeIds(recipeIds) {
@@ -55,12 +64,10 @@ async function listToolsByRecipeIds(recipeIds) {
         return new Map();
     }
     const [rows] = await pool.query(
-        'SELECT recipe_id, name FROM recipe_tools WHERE recipe_id IN (?) ORDER BY name',
+        'SELECT recipe_id, kind, name FROM recipe_tools WHERE recipe_id IN (?) ORDER BY name',
         [recipeIds]
     );
-    const toolsById = new Map(recipeIds.map((id) => [id, []]));
-    rows.forEach((row) => toolsById.get(row.recipe_id).push(row.name));
-    return toolsById;
+    return new Map(recipeIds.map((id) => [id, splitTools(rows.filter((row) => row.recipe_id === id))]));
 }
 
 function assignLineIds(rows) {
@@ -95,16 +102,19 @@ async function writeLines(connection, recipeId, { table, columns }, rows) {
     }
 }
 
-async function writeTools(connection, recipeId, tools) {
-    const names = [...new Set(tools)];
+async function writeTools(connection, recipeId, kind, values) {
+    const names = [...new Set(values)];
     if (names.length > 0) {
-        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name NOT IN (?)', [recipeId, names]);
         await connection.query(
-            'INSERT IGNORE INTO recipe_tools (recipe_id, name) VALUES ?',
-            [names.map((name) => [recipeId, name])]
+            'DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ? AND name NOT IN (?)',
+            [recipeId, kind, names]
+        );
+        await connection.query(
+            'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES ?',
+            [names.map((name) => [recipeId, kind, name])]
         );
     } else {
-        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ?', [recipeId]);
+        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ?', [recipeId, kind]);
     }
 }
 
@@ -116,8 +126,10 @@ async function writeContent(connection, recipeId, content) {
          ON DUPLICATE KEY UPDATE ${INFO_COLUMNS.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
         [recipeId, ...INFO_COLUMNS.map((column) => content[column] ?? null)]
     );
-    if (content.tools) {
-        await writeTools(connection, recipeId, content.tools);
+    for (const [kind, field] of Object.entries(TOOL_KINDS)) {
+        if (content[field]) {
+            await writeTools(connection, recipeId, kind, content[field]);
+        }
     }
     for (const [key, spec] of Object.entries(LINE_TABLES)) {
         if (content[key]) {
@@ -133,7 +145,7 @@ async function copyContent(connection, fromRecipeId, toRecipeId) {
         [toRecipeId, fromRecipeId]
     );
     await connection.query(
-        'INSERT INTO recipe_tools (recipe_id, name) SELECT ?, name FROM recipe_tools WHERE recipe_id = ?',
+        'INSERT INTO recipe_tools (recipe_id, kind, name) SELECT ?, kind, name FROM recipe_tools WHERE recipe_id = ?',
         [toRecipeId, fromRecipeId]
     );
     for (const { table, columns } of Object.values(LINE_TABLES)) {
@@ -159,8 +171,8 @@ const DIFF_SELECTS = {
     },
     tools: {
         table: 'recipe_tools',
-        columns: ['name'],
-        orderBy: 'ORDER BY to_name, from_name'
+        columns: ['kind', 'name'],
+        orderBy: 'ORDER BY to_kind, to_name, from_kind, from_name'
     },
     ingredients: {
         table: 'recipe_ingredients',
@@ -288,9 +300,15 @@ async function applyChanges(connection, recipeId, changes) {
     }
     for (const row of changes.tools) {
         if (row.diff_type === 'removed') {
-            await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name = ?', [recipeId, row.from_name]);
+            await connection.query(
+                'DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ? AND name = ?',
+                [recipeId, row.from_kind, row.from_name]
+            );
         } else if (row.diff_type === 'added') {
-            await connection.query('INSERT IGNORE INTO recipe_tools (recipe_id, name) VALUES (?, ?)', [recipeId, row.to_name]);
+            await connection.query(
+                'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES (?, ?, ?)',
+                [recipeId, row.to_kind, row.to_name]
+            );
         }
     }
     await applyLineChanges(connection, recipeId, LINE_TABLES.ingredients, changes.ingredients);

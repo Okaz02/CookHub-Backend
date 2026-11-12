@@ -51,6 +51,21 @@ CREATE TABLE recipe_pull_requests (
     KEY idx_recipe_pull_requests_user_id (user_id)
 );
 
+-- Activity log for feeds and rankings; the recipe content itself is versioned in Dolt.
+CREATE TABLE recipe_events (
+    id          INT                                                      NOT NULL AUTO_INCREMENT,
+    recipe_id   INT                                                      NOT NULL,
+    actor_id    INT                                                      NOT NULL,
+    kind        ENUM('create', 'update', 'arrange', 'merge', 'restore')  NOT NULL,
+    message     VARCHAR(255)                                             NOT NULL,
+    commit_hash VARCHAR(64)                                              NULL,
+    created_at  TIMESTAMP                                                NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_recipe_events_recipe_id (recipe_id, created_at),
+    KEY idx_recipe_events_actor_id (actor_id, created_at),
+    KEY idx_recipe_events_created_at (created_at)
+);
+
 CREATE TABLE recipe_issues (
     id         INT                       NOT NULL AUTO_INCREMENT,
     recipe_id  INT                       NOT NULL,
