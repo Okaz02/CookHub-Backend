@@ -7,10 +7,13 @@ const {
     deleteAccessToken,
     deleteExpiredAccessTokens,
     getAccountByTokenHash,
-    touchAccessToken
+    touchAccessToken,
+    getAccountByUsername,
+    updateAvatar,
+    getAccountStats,
+    setFollow
 } = require('../db/accountDb');
-const { commitDolt } = require('../clients/doltClient');
-const { registerSchema, loginSchema } = require('../schemas/accountSchemas');
+const { registerSchema, loginSchema, profileUpdateSchema } = require('../schemas/accountSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const config = require('../config');
 
@@ -48,8 +51,6 @@ async function registerAccount(payload) {
     }
 
     const token = await issueAccessToken(account);
-    await commitDolt(`アカウント作成: ${account.username}`, account.user_id);
-
     return { ...account, token };
 }
 
@@ -86,7 +87,41 @@ async function logoutAccount(token) {
     return { ok: true };
 }
 
+async function requireAccount(username) {
+    const account = await getAccountByUsername(username);
+    if (!account || !account.is_active) {
+        throw httpError(404, 'ユーザーが見つかりません');
+    }
+    return account;
+}
+
+async function getProfile(username, viewerId = null) {
+    const account = await requireAccount(username);
+    const stats = await getAccountStats(account.user_id, viewerId);
+    return {
+        ok: true,
+        data: { user_id: account.user_id, username: account.username, avatar_url: account.avatar_url, ...stats }
+    };
+}
+
+async function updateProfile(userId, payload) {
+    const { avatar_url } = profileUpdateSchema.assert(payload ?? {});
+    return { ok: true, data: await updateAvatar(userId, avatar_url) };
+}
+
+async function followAccount(userId, username, following) {
+    const account = await requireAccount(username);
+    if (account.user_id === userId) {
+        throw httpError(400, '自分自身はフォローできません');
+    }
+    await setFollow(userId, account.user_id, following);
+    return { ok: true, data: { following } };
+}
+
 module.exports = {
+    getProfile,
+    updateProfile,
+    followAccount,
     registerAccount,
     loginAccount,
     getAccountBySession,

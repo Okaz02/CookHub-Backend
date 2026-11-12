@@ -1,8 +1,7 @@
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 
-// アカウント情報のうち外部に返してよい列
-const ACCOUNT_COLUMNS = ['user_id', 'username', 'email', 'is_active', 'created_at', 'updated_at'];
+const ACCOUNT_COLUMNS = ['user_id', 'username', 'email', 'avatar_url', 'is_active', 'created_at', 'updated_at'];
 
 const TOKEN_TOUCH_INTERVAL_HOURS = 1;
 
@@ -89,8 +88,58 @@ async function touchAccessToken(tokenHash) {
     );
 }
 
+async function updateAvatar(userId, avatarUrl) {
+    await pool.execute('UPDATE accounts SET avatar_url = ? WHERE user_id = ?', [avatarUrl, userId]);
+    return getAccountById(userId);
+}
+
+async function getAccountStats(userId, viewerId = null) {
+    const [rows] = await pool.query(
+        `SELECT
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NULL) AS recipes_count,
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
+            (SELECT COUNT(*) FROM recipe_stars s JOIN recipes r ON r.recipe_id = s.recipe_id
+              WHERE r.owner_id = ? AND r.visibility = 'public') AS stars_received,
+            (SELECT COUNT(*) FROM account_follows WHERE followee_id = ?) AS followers_count,
+            (SELECT COUNT(*) FROM account_follows WHERE follower_id = ?) AS following_count,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'merged') AS proposals_merged,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'closed') AS proposals_closed,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'open') AS proposals_open,
+            EXISTS (SELECT 1 FROM account_follows WHERE follower_id = ? AND followee_id = ?) AS followed_by_viewer`,
+        [userId, userId, userId, userId, userId, userId, userId, userId, viewerId ?? 0, userId]
+    );
+    const row = rows[0];
+    return Object.fromEntries(Object.entries(row).map(([key, value]) => (
+        [key, key === 'followed_by_viewer' ? Boolean(Number(value)) : Number(value)]
+    )));
+}
+
+async function setFollow(followerId, followeeId, following) {
+    if (following) {
+        await pool.execute('INSERT IGNORE INTO account_follows (follower_id, followee_id) VALUES (?, ?)', [followerId, followeeId]);
+    } else {
+        await pool.execute('DELETE FROM account_follows WHERE follower_id = ? AND followee_id = ?', [followerId, followeeId]);
+    }
+}
+
+async function listFollowing(userId) {
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url
+         FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
+         WHERE f.follower_id = ?
+         ORDER BY f.created_at DESC`,
+        [userId]
+    );
+    return rows;
+}
+
 module.exports = {
     createAccount,
+    getAccountById,
+    updateAvatar,
+    getAccountStats,
+    setFollow,
+    listFollowing,
     getAccountByUsername,
     getAccountCredentialsByUsername,
     insertAccessToken,

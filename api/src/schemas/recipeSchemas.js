@@ -1,16 +1,15 @@
 const { type } = require('arktype');
 
-// Number('') は 0 になるので、数値に読み替えるより先に通す
+// Number('') is 0, so blank strings must become null before numeric parsing.
 const trimToNull = (value) => {
     if (typeof value !== 'string') {
         return value;
     }
-
     const trimmed = value.trim();
     return trimmed === '' ? null : trimmed;
 };
 
-// max は DB の列幅に合わせる（超えると Dolt が黙って切り捨てる）。max 無しは TEXT 列
+// Limits mirror the column widths; Dolt silently truncates longer values.
 const requiredText = (max) => {
     const length = max === undefined ? 'string >= 1' : `1 <= string <= ${max}`;
     return type('string.trim').to(length);
@@ -33,7 +32,6 @@ const toNumber = (value, ctx) => {
     if (typeof value !== 'string') {
         return value;
     }
-
     const number = Number(value);
     return Number.isNaN(number) ? ctx.error('a number') : number;
 };
@@ -49,78 +47,62 @@ const requiredId = () => {
     return type('string | number').pipe(toNumber).to('number.integer >= 1');
 };
 
-// 更新時に残す既存行の ID。新しく足す行は null
-const optionalId = () => {
-    return type('string | number | null')
-        .pipe(trimToNull, toNumber)
-        .to('number.integer >= 1 | null')
-        .default(null);
-};
+const lineId = () => type('string | null').default(null);
 
-// 省略は現状維持、[] は全削除として db 層が扱う
-const rows = (rowSchema) => {
-    return rowSchema.array().optional();
-};
-
-const branchName = () => {
-    return requiredText(255).default('main');
-};
-
-const commitHash = () => {
-    return type(/^[0-9a-zA-Z]{1,64}$/);
-};
-
-// .default() はオブジェクトの項目にしか効かないので、単体で使う forkTypeSchema 用に undefined を fallback に読み替える
-const oneOf = (values, fallback) => {
-    const value = type.enumerated(...values);
-    return fallback === undefined ? value : type('undefined').pipe(() => fallback).or(value);
-};
-
-const environmentSchema = type({
-    id: optionalId(),
-    key_name: requiredText(255),
-    value: requiredText(255)
-});
+const visibility = () => type.enumerated('public', 'private');
 
 const ingredientSchema = type({
-    id: optionalId(),
+    id: lineId(),
     name: requiredText(255),
-    amount: optionalNumber(99999999.99), // DECIMAL(10, 2)
+    amount: optionalNumber(99999999.99),
     unit: optionalText(50)
 });
 
 const stepSchema = type({
-    id: optionalId(),
+    id: lineId(),
     body: requiredText(),
-    image_url: optionalUrl(255)
+    image_url: optionalUrl(512)
 });
 
-// parent_recipe_id は service 層が :id から決める
-const recipeSchema = type({
+const recipeFields = {
     title: requiredText(255),
     description: optionalText(),
-    default_branch: branchName(),
-    thumbnail: optionalUrl(255),
-    recipe_status: oneOf(['public', 'private', 'public_draft', 'private_draft']).default('public'),
-    fork_type: oneOf(['original', 'arrange', 'port'], 'original').default('original'), // port = 別の環境・人数に作り直したもの
-    environment: rows(environmentSchema),
-    ingredients: rows(ingredientSchema),
-    steps: rows(stepSchema),
+    thumbnail: optionalUrl(512),
+    servings: type('string | number | null').pipe(trimToNull, toNumber).to('1 <= number.integer <= 99 | null').default(null),
+    tools: requiredText(100).array().atMostLength(30).optional(),
+    ingredients: ingredientSchema.array().optional(),
+    steps: stepSchema.array().optional(),
     commit_message: optionalText(255)
+};
+
+const createRecipeSchema = type({
+    ...recipeFields,
+    visibility: visibility().default('public')
 });
 
-const forkTypeSchema = oneOf(['arrange', 'port'], 'arrange');
+const updateRecipeSchema = type({
+    ...recipeFields,
+    'visibility?': visibility()
+});
+
+const forkSchema = type({
+    title: optionalText(255),
+    visibility: visibility().default('private')
+});
+
+const searchQuerySchema = type({
+    q: type('string.trim').to('1 <= string <= 100'),
+    limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 100').default(50)
+});
 
 const pullRequestSchema = type({
     title: requiredText(255),
-    content: optionalText(),
-    commit_message: optionalText(255)
+    content: optionalText()
 });
 
 const issueSchema = type({
     title: requiredText(255),
-    content: optionalText(),
-    commit_message: optionalText(255)
+    content: optionalText()
 });
 
 const collaboratorSchema = type({
@@ -132,16 +114,16 @@ const commitMessageSchema = type({
 });
 
 const mergeSchema = commitMessageSchema.merge({
-    expected_digest: type(/^[0-9a-f]{64}$/).or('null').default(null)
+    expected_head: type('string | null').default(null)
 });
 
-// :id は /pull-request 系だけプルリクエスト ID
+// :id is a pull request id on the /pull-request routes.
 const recipeParamsSchema = type({
     id: requiredId()
 });
 
 const commitParamsSchema = recipeParamsSchema.merge({
-    commitId: commitHash()
+    commitId: type(/^[0-9a-zA-Z]{1,64}$/)
 });
 
 const collaboratorParamsSchema = recipeParamsSchema.merge({
@@ -149,8 +131,10 @@ const collaboratorParamsSchema = recipeParamsSchema.merge({
 });
 
 module.exports = {
-    recipeSchema,
-    forkTypeSchema,
+    createRecipeSchema,
+    updateRecipeSchema,
+    forkSchema,
+    searchQuerySchema,
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,
