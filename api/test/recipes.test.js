@@ -4,86 +4,101 @@ const { mockModule, memoryRateLimitDb, startApp, mockSessions, OWNER_TOKEN, OTHE
 
 function recipeRow(overrides) {
     return {
-        default_branch: 'main',
         thumbnail: null,
         description: null,
+        servings: 2,
         stars_count: 0,
-        recipe_status: 'public',
+        visibility: 'public',
         parent_recipe_id: null,
-        fork_type: 'original',
-        environment: [],
-        ingredients: [],
-        steps: [],
-        latest_commit: null,
+        base_commit: null,
+        avatar_url: null,
         ...overrides
     };
 }
 
 const recipes = {
-    1: recipeRow({ recipe_id: 1, user_id: 10, username: 'tanaka', title: '肉じゃが', ingredients: [{ id: 1, name: '砂糖', amount: 10, unit: 'g' }] }),
-    2: recipeRow({ recipe_id: 2, user_id: 20, username: 'c', title: '秘密の肉じゃが', recipe_status: 'private', parent_recipe_id: 1, fork_type: 'arrange', ingredients: [{ id: 2, name: '砂糖', amount: 5, unit: 'g' }] }),
-    3: recipeRow({ recipe_id: 3, user_id: 30, username: 'd', title: '肉じゃが4人分', parent_recipe_id: 2, fork_type: 'port', environment: [{ id: 3, key_name: '人数', value: '4人分' }] }),
-    // db 層は共同編集者を GROUP_CONCAT の文字列で返す
-    4: recipeRow({ recipe_id: 4, user_id: 30, username: 'd', title: '共同の試作', recipe_status: 'private_draft', collaborator_ids: '20,40' })
+    1: recipeRow({ recipe_id: 1, user_id: 10, username: 'tanaka', title: '肉じゃが' }),
+    2: recipeRow({ recipe_id: 2, user_id: 20, username: 'c', title: '秘密の肉じゃが', visibility: 'private', parent_recipe_id: 1, base_commit: 'base' }),
+    3: recipeRow({ recipe_id: 3, user_id: 30, username: 'd', title: '肉じゃが4人分', parent_recipe_id: 2, servings: 4 }),
+    // The DB layer returns collaborators as a GROUP_CONCAT string.
+    4: recipeRow({ recipe_id: 4, user_id: 30, username: 'd', title: '共同の試作', visibility: 'private', collaborator_ids: '20,40' }),
+    5: recipeRow({ recipe_id: 5, user_id: 20, username: 'c', title: '公開アレンジ', parent_recipe_id: 1, base_commit: 'base' })
 };
+
+const contents = {
+    1: { tools: ['鍋'], ingredients: [{ id: 'l1', name: '砂糖', amount: 10, unit: 'g' }], steps: [] }
+};
+
+function detail(id) {
+    return { ...recipes[id], ...(contents[id] ?? { tools: [], ingredients: [], steps: [] }), latest_commit: null };
+}
 
 const accounts = { tanaka: { user_id: 10, username: 'tanaka' }, c: { user_id: 20, username: 'c' } };
 const collaborators = new Set(['4:20', '4:40']);
 
 const pullRequest = {
     id: 7, target_recipe_id: 1, source_recipe_id: 2, user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
-    status: 'open', target_owner_id: 10, target_recipe_status: 'public', target_title: '肉じゃが',
-    source_owner_id: 20, source_recipe_status: 'private', source_title: '秘密の肉じゃが'
+    status: 'open', target_owner_id: 10, target_visibility: 'public', target_title: '肉じゃが',
+    source_owner_id: 20, source_visibility: 'private', source_title: '秘密の肉じゃが', source_base_commit: 'base'
 };
 
-const state = { updates: [], merges: [] };
+const noChanges = { info: [], tools: [], ingredients: [], steps: [] };
+const sugarChange = {
+    ...noChanges,
+    ingredients: [{ diff_type: 'modified', from_line_id: 'l1', to_line_id: 'l1', from_amount: 10, to_amount: 5 }]
+};
+
+const state = { updates: [], merges: [], creates: [], forks: [], forkChanges: { 2: sugarChange, 5: noChanges } };
 
 mockModule('db/rateLimitDb.js', memoryRateLimitDb());
 mockModule('db/accountDb.js', {
-    getAccountByUsername: async (username) => accounts[username] ?? null
+    getAccountByUsername: async (username) => accounts[username] ?? null,
+    getAccountStats: async () => ({ proposals_merged: 3, proposals_closed: 1 })
+});
+mockModule('db/recipeContentDb.js', {
+    listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, ['鍋']])),
+    readContent: async (executor, id, commit) => (commit ? { ...detail(id), description: 'old' } : detail(id)),
+    listCommits: async () => [{ commit_hash: 'head', message: 'm', committer: 'c', date: 'd' }],
+    getCommit: async (recipeId, hash) => (
+        hash === 'abc123' ? { commit_hash: hash, message: 'm', committer: 'tanaka', date: 'd', changes: noChanges } : null
+    ),
+    readForkChanges: async (executor, id) => state.forkChanges[id] ?? noChanges,
+    hasChanges: (changes) => Object.values(changes).some((rows) => rows.length > 0)
 });
 mockModule('db/recipeDb.js', {
-    getRecipeById: async (id) => recipes[id] ?? null,
-    getRecipeRowById: async (id) => recipes[id] ?? null,
+    getRecipeRow: async (id) => recipes[id] ?? null,
+    getRecipeDetail: async (id) => (recipes[id] ? detail(id) : null),
     listRecipesByParentIds: async (ids) => Object.values(recipes).filter((row) => ids.includes(row.parent_recipe_id)),
-    listEnvironmentByRecipeIds: async (ids) => ids.flatMap((id) => recipes[id].environment.map((env) => ({ recipe_id: id, ...env }))),
     isRecipeStarred: async () => false,
-    getCommitByRecipeId: async (recipeId, hash) => (
-        hash === 'abc123'
-            ? { commit_hash: hash, message: 'm', committer: 'tanaka', email: 'e', date: 'd', changes: { info: [], environment: [], ingredients: [], steps: [] } }
-            : null
-    ),
-    getRecipeSnapshot: async () => ({ title: '肉じゃが', description: 'old', thumbnail: null, recipe_status: 'public', environment: [], ingredients: [{ id: 1, name: '砂糖', amount: 20, unit: 'g' }], steps: [] }),
-    updateRecipeById: async (recipeId, userId, recipe, message) => {
-        if (recipe.title === 'dup') {
-            const error = new Error('dup');
-            error.code = 'ER_DUP_ENTRY';
-            throw error;
-        }
+    createRecipe: async (ownerId, recipe) => {
+        state.creates.push(recipe);
+        return { recipeId: 1, commit: 'h' };
+    },
+    forkRecipe: async (ownerId, parentId, input) => {
+        state.forks.push(input);
+        return { recipeId: 5, commit: 'h' };
+    },
+    updateRecipe: async (recipeId, userId, recipe, message) => {
         state.updates.push({ recipeId, recipe, message });
         return { commit: 'h' };
     },
-    createRecipe: async (ownerId, recipe) => ({ commit: 'h', recipe: { ...recipes[1], recipe_id: 9, user_id: ownerId, fork_type: recipe.fork_type, recipe_status: recipe.recipe_status } }),
-    getPullRequestById: async (id) => (id === pullRequest.id ? pullRequest : null),
-    listPullRequestsByTargetRecipeId: async () => [pullRequest],
-    mergePullRequest: async (prId, source, target) => {
-        state.merges.push({ source: source.recipe_id, target: target.recipe_id });
-        return { commit: 'h', pullRequest: { ...pullRequest, status: 'merged' } };
+    getPullRequest: async (id) => (id === pullRequest.id ? pullRequest : null),
+    listPullRequestsByTarget: async () => [pullRequest],
+    createPullRequest: async () => pullRequest,
+    mergePullRequest: async (pr) => {
+        state.merges.push({ source: pr.source_recipe_id, target: pr.target_recipe_id });
+        return state.nextMerge ?? { status: 'merged', commit: 'h', finished: true };
     },
-    closePullRequest: async () => ({ commit: 'h', pullRequest: { ...pullRequest, status: 'closed' } }),
     listCollaborators: async (recipeId) => [...collaborators]
         .filter((key) => key.startsWith(`${recipeId}:`))
         .map((key) => ({ user_id: Number(key.split(':')[1]), username: 'm', created_at: 'd' })),
     addCollaborator: async (recipeId, userId) => {
         if (collaborators.has(`${recipeId}:${userId}`)) {
-            const error = new Error('dup');
-            error.code = 'ER_DUP_ENTRY';
-            throw error;
+            throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' });
         }
         collaborators.add(`${recipeId}:${userId}`);
-        return { commit: 'h' };
     },
-    removeCollaborator: async (recipeId, userId) => ({ removed: collaborators.delete(`${recipeId}:${userId}`), commit: 'h' })
+    removeCollaborator: async (recipeId, userId) => collaborators.delete(`${recipeId}:${userId}`)
 });
 mockSessions();
 
@@ -93,59 +108,79 @@ test.before(async () => {
 });
 test.after(() => app.close());
 
-test('新規作成では fork_type を指定しても original になる', async () => {
-    const res = await app.call('POST', '/recipes', { token: OWNER_TOKEN, body: { title: 'x', fork_type: 'port', recipe_status: 'private_draft' } });
+test('新規作成は公開範囲を省略すると公開になる', async () => {
+    const res = await app.call('POST', '/recipes', { token: OWNER_TOKEN, body: { title: 'x', recipe_status: 'private_draft' } });
     assert.equal(res.status, 201);
-    assert.equal(res.body.data.fork_type, 'original');
-    assert.equal(res.body.data.recipe_status, 'private_draft');
+    assert.equal(state.creates.at(-1).visibility, 'public');
+    assert.equal(state.creates.at(-1).recipe_status, undefined);
 });
 
-test('レシピ名の重複は更新でも 409', async () => {
-    const res = await app.call('PATCH', '/recipes/1', { token: OWNER_TOKEN, body: { title: 'dup' } });
-    assert.equal(res.status, 409);
+test('非公開レシピのアレンジは公開を指定しても非公開になる', async () => {
+    const res = await app.call('POST', '/recipes/4/fork', { token: OTHER_TOKEN, body: { visibility: 'public' } });
+    assert.equal(res.status, 201);
+    assert.equal(state.forks.at(-1).visibility, 'private');
+});
+
+test('アレンジで人数か調理器具を変えたものは移植として扱う', async () => {
+    const res = await app.call('GET', '/recipes/3/family', { token: OTHER_TOKEN });
+    const variants = Object.fromEntries(res.body.data.nodes.map((node) => [node.id, node.variant]));
+    assert.deepEqual(variants, { 1: 'original', 2: 'arrange', 3: 'port', 5: 'arrange' });
 });
 
 test('家系図は見えないレシピを飛ばして近い祖先につなぐ', async () => {
     const anonymous = await app.call('GET', '/recipes/3/family');
     assert.deepEqual(
         anonymous.body.data.nodes.map((node) => [node.id, node.tree_parent_id]).sort(),
-        [[1, null], [3, 1]]
+        [[1, null], [3, 1], [5, 1]]
     );
-    assert.equal(anonymous.body.data.truncated, false);
 
-    const proposer = await app.call('GET', '/recipes/3/family', { token: OTHER_TOKEN });
+    const member = await app.call('GET', '/recipes/3/family', { token: OTHER_TOKEN });
     assert.deepEqual(
-        proposer.body.data.nodes.map((node) => [node.id, node.tree_parent_id]).sort(),
-        [[1, null], [2, 1], [3, 2]]
+        member.body.data.nodes.map((node) => [node.id, node.tree_parent_id]).sort(),
+        [[1, null], [2, 1], [3, 2], [5, 1]]
     );
-    assert.deepEqual(proposer.body.data.nodes.find((node) => node.id === 3).environment, [{ key_name: '人数', value: '4人分' }]);
 });
 
-test('提案一覧では見えない非公開レシピのタイトルを伏せる', async () => {
+test('提案一覧では見えない非公開レシピのタイトルを伏せ、提案者の実績を付ける', async () => {
     const anonymous = await app.call('GET', '/recipes/1/pull-requests');
     assert.equal(anonymous.body.data[0].source_title, null);
+    assert.equal(anonymous.body.data[0].proposer.stats.proposals_merged, 3);
+
     const owner = await app.call('GET', '/recipes/1/pull-requests', { token: OWNER_TOKEN });
     assert.equal(owner.body.data[0].source_title, '秘密の肉じゃが');
 });
 
-test('提案の詳細は関係者以外には見せない', async () => {
+test('変えたところが無いアレンジは提案できない', async () => {
+    const res = await app.call('POST', '/recipes/5/pull-request/create', { token: OTHER_TOKEN, body: { title: 't' } });
+    assert.equal(res.status, 400);
+});
+
+test('提案の詳細は関係者だけが見られ、Dolt の差分を返す', async () => {
     assert.equal((await app.call('GET', '/recipes/7/pull-request')).status, 403);
+
     const owner = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
     assert.equal(owner.status, 200);
     assert.deepEqual(owner.body.data.permissions, { merge: true, close: true });
-    assert.match(owner.body.data.after_digest, /^[0-9a-f]{64}$/);
+    assert.deepEqual(owner.body.data.changes, sugarChange);
+    assert.equal(owner.body.data.source_head, 'head');
 });
 
-test('確認したときと提案の中身が違えば取り込まない', async () => {
-    const detail = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
-
-    const stale = await app.call('POST', '/recipes/7/pull-request/merge', { token: OWNER_TOKEN, body: { expected_digest: '0'.repeat(64) } });
+test('確認したときから提案が更新されていれば取り込まない', async () => {
+    const stale = await app.call('POST', '/recipes/7/pull-request/merge', { token: OWNER_TOKEN, body: { expected_head: 'old' } });
     assert.equal(stale.status, 409);
     assert.equal(state.merges.length, 0);
 
-    const merged = await app.call('POST', '/recipes/7/pull-request/merge', { token: OWNER_TOKEN, body: { expected_digest: detail.body.data.after_digest } });
+    const merged = await app.call('POST', '/recipes/7/pull-request/merge', { token: OWNER_TOKEN, body: { expected_head: 'head' } });
     assert.equal(merged.status, 200);
     assert.deepEqual(state.merges, [{ source: 2, target: 1 }]);
+});
+
+test('競合したら 409 で競合したテーブルを返す', async () => {
+    state.nextMerge = { status: 'conflict', conflicts: [{ table: 'recipe_steps', count: 1 }] };
+    const res = await app.call('POST', '/recipes/7/pull-request/merge', { token: OWNER_TOKEN });
+    state.nextMerge = undefined;
+    assert.equal(res.status, 409);
+    assert.deepEqual(res.body.conflicts, [{ table: 'recipe_steps', count: 1 }]);
 });
 
 test('取り込めるのは取り込み先のオーナーだけ', async () => {
@@ -158,9 +193,10 @@ test('レシピに関係の無いコミットは 404', async () => {
     const res = await app.call('GET', '/recipes/1/commits/abc123');
     assert.equal(res.status, 200);
     assert.equal(res.body.data.snapshot.description, 'old');
+    assert.equal(res.body.data.author.email, undefined);
 });
 
-test('以前の版に戻せるのはメンバーだけで、公開状態は変えない', async () => {
+test('以前の版に戻せるのはメンバーだけで、公開範囲は変えない', async () => {
     assert.equal((await app.call('POST', '/recipes/1/commits/abc123/restore', { token: OTHER_TOKEN })).status, 403);
     assert.equal((await app.call('POST', '/recipes/1/commits/zzz999/restore', { token: OWNER_TOKEN })).status, 404);
 
@@ -168,11 +204,11 @@ test('以前の版に戻せるのはメンバーだけで、公開状態は変�
     assert.equal(res.status, 200);
     const { recipe } = state.updates.at(-1);
     assert.equal(recipe.description, 'old');
-    assert.equal(recipe.ingredients[0].amount, 20);
-    assert.equal(recipe.recipe_status, 'public');
+    assert.equal(recipe.ingredients[0].id, 'l1');
+    assert.equal(recipe.visibility, undefined);
 });
 
-test('共同編集者は下書き・メンバーのみのレシピを閲覧・編集できるが、公開範囲は変えられない', async () => {
+test('共同編集者は非公開レシピを閲覧・編集できるが、公開範囲は変えられない', async () => {
     assert.equal((await app.call('GET', '/recipes/4')).status, 403);
     assert.equal((await app.call('GET', '/recipes/4', { token: OWNER_TOKEN })).status, 403);
 
@@ -180,11 +216,11 @@ test('共同編集者は下書き・メンバーのみのレシピを閲覧・�
     assert.equal(member.status, 200);
     assert.deepEqual(member.body.data.permissions, { admin: false, push: true, pull: true });
 
-    const edited = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { description: '塩を足す', recipe_status: 'private_draft' } });
+    const edited = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { description: '塩を足す', visibility: 'private' } });
     assert.equal(edited.status, 200);
     assert.equal(state.updates.at(-1).recipe.description, '塩を足す');
 
-    const published = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { recipe_status: 'public' } });
+    const published = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { visibility: 'public' } });
     assert.equal(published.status, 403);
 });
 
@@ -205,7 +241,6 @@ test('共同編集者を追加できるのはオーナーだけ', async () => {
 
     const added = await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c' } });
     assert.equal(added.status, 201);
-    assert.equal(added.body.data.user_id, 20);
     assert.ok(collaborators.has('1:20'));
 
     assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c' } })).status, 409);
@@ -220,13 +255,16 @@ test('共同編集者は自分で抜けられるが、他のメンバーは外�
     assert.ok(!collaborators.has('4:20'));
 });
 
+test('検索語は必須', async () => {
+    assert.equal((await app.call('GET', '/recipes/search?q=')).status, 400);
+});
+
 test('500 では内部のエラー内容を返さない', async (t) => {
     t.mock.method(console, 'error', () => {});
-    const res = await app.call('GET', '/recipes/abc');
-    assert.equal(res.status, 400);
+    assert.equal((await app.call('GET', '/recipes/abc')).status, 400);
 
     const recipeDb = require('../src/db/recipeDb');
-    t.mock.method(recipeDb, 'getRecipeById', async () => {
+    t.mock.method(recipeDb, 'getRecipeRow', async () => {
         throw new Error('ER_SECRET internal detail');
     });
     const failed = await app.call('GET', '/recipes/1');

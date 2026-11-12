@@ -4,7 +4,7 @@ const { ArkErrors } = require('arktype');
 require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const { loadModule } = require('./helpers');
 
-const { recipeSchema, mergeSchema } = loadModule('schemas/recipeSchemas.js');
+const { createRecipeSchema: recipeSchema, searchQuerySchema } = loadModule('schemas/recipeSchemas.js');
 const { registerSchema } = loadModule('schemas/accountSchemas.js');
 
 test('画像URLは http(s) だけを受け付ける', () => {
@@ -24,8 +24,15 @@ test('ユーザー名に < > や制御文字は使えず、パスワードは8�
     assert.ok(registerSchema({ ...valid, password: 'short' }) instanceof ArkErrors);
 });
 
-test('マージの expected_digest は64桁の16進数か省略', () => {
-    assert.equal(mergeSchema({}).expected_digest, null);
-    assert.ok(mergeSchema({ expected_digest: 'x' }) instanceof ArkErrors);
-    assert.equal(mergeSchema({ expected_digest: 'f'.repeat(64) }).expected_digest, 'f'.repeat(64));
+test('人数は1〜99の整数か空、公開範囲は public / private だけ', () => {
+    assert.equal(recipeSchema({ title: 'a', servings: '' }).servings, null);
+    assert.equal(recipeSchema({ title: 'a', servings: '4' }).servings, 4);
+    assert.ok(recipeSchema({ title: 'a', servings: 0 }) instanceof ArkErrors);
+    assert.ok(recipeSchema({ title: 'a', visibility: 'public_draft' }) instanceof ArkErrors);
+});
+
+test('検索の件数は既定50件で、100件まで', () => {
+    assert.equal(searchQuerySchema({ q: ' 肉 ' }).q, '肉');
+    assert.equal(searchQuerySchema({ q: '肉' }).limit, 50);
+    assert.ok(searchQuerySchema({ q: '肉', limit: '1000' }) instanceof ArkErrors);
 });

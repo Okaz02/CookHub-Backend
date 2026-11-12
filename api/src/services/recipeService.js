@@ -1,3 +1,4 @@
+const { pool } = require('../db/pool');
 const recipeDb = require('../db/recipeDb');
 const recipeContentDb = require('../db/recipeContentDb');
 const accountDb = require('../db/accountDb');
@@ -191,14 +192,14 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     const { commit_message } = commitMessageSchema.assert(payload ?? {});
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
-    const { readContent } = recipeContentDb;
-    const snapshot = commitRow ? await readContent(require('../db/pool').pool, recipeId, commitId) : null;
+    const snapshot = commitRow ? await recipeContentDb.readContent(pool, recipeId, commitId) : null;
     if (!snapshot) {
         throw httpError(404, 'その時点のレシピが見つかりません');
     }
+    const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
 
     return applyUpdate(
-        userId, recipeId, { ...snapshot, commit_message },
+        userId, recipeId, { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
         (recipe) => `Restore ${recipe.title} to ${commitId.slice(0, 7)}`
     );
 }
@@ -296,7 +297,6 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
     if (!row) {
         throw httpError(404, '変更履歴が見つかりません');
     }
-    const { pool } = require('../db/pool');
     const snapshot = await recipeContentDb.readContent(pool, recipeId, commitId);
     return { ok: true, data: { ...toCommit(row), changes: row.changes, snapshot } };
 }
@@ -406,7 +406,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
     await requireViewable(source.parent_recipe_id, userId);
 
     const changes = await recipeContentDb.readForkChanges(
-        require('../db/pool').pool, source.recipe_id, source.base_commit
+        pool, source.recipe_id, source.base_commit
     );
     if (!recipeContentDb.hasChanges(changes)) {
         throw httpError(400, '元のレシピから変えたところがありません');
@@ -446,7 +446,6 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         throw httpError(403, 'このプルリクエストを閲覧する権限がありません');
     }
 
-    const { pool } = require('../db/pool');
     const isOpen = pullRequest.status === 'open';
     const [before, changes, sourceCommits] = await Promise.all([
         recipeContentDb.readContent(pool, target.recipe_id),
