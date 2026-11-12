@@ -7,6 +7,7 @@ const {
     updateRecipeSchema,
     forkSchema,
     searchQuerySchema,
+    setupTagQuerySchema,
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,
@@ -227,8 +228,16 @@ async function listPopularRecipes(viewerId = null) {
 }
 
 async function searchRecipes(query, viewerId = null) {
-    const { q, heat, tools, limit } = searchQuerySchema.assert(query ?? {});
-    return toRecipeList(await recipeDb.searchRecipes({ q, heat, tools: tools ?? null }, viewerId, limit), viewerId);
+    const { q, heat, tools, servings, limit } = searchQuerySchema.assert(query ?? {});
+    return toRecipeList(
+        await recipeDb.searchRecipes({ q, heat, tools: tools ?? null, servings: servings ?? null }, viewerId, limit),
+        viewerId
+    );
+}
+
+async function listSetupTags(query) {
+    const { kind, q, limit } = setupTagQuerySchema.assert(query ?? {});
+    return { ok: true, data: await recipeDb.listSetupTags(kind, q, limit) };
 }
 
 const ACTIVE_DAYS = 30;
@@ -555,6 +564,7 @@ module.exports = {
     listPopularRecipes,
     listActiveRecipes,
     searchRecipes,
+    listSetupTags,
     listFeed,
     listRecipesOfUser,
     listMyRecipes,

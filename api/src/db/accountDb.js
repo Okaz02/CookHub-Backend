@@ -1,7 +1,7 @@
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 
-const ACCOUNT_COLUMNS = ['user_id', 'username', 'email', 'avatar_url', 'is_active', 'created_at', 'updated_at'];
+const ACCOUNT_COLUMNS = ['user_id', 'username', 'email', 'avatar_url', 'bio', 'is_active', 'created_at', 'updated_at'];
 
 const TOKEN_TOUCH_INTERVAL_HOURS = 1;
 
@@ -88,8 +88,16 @@ async function touchAccessToken(tokenHash) {
     );
 }
 
-async function updateAvatar(userId, avatarUrl) {
-    await pool.execute('UPDATE accounts SET avatar_url = ? WHERE user_id = ?', [avatarUrl, userId]);
+const PROFILE_FIELDS = ['avatar_url', 'bio'];
+
+async function updateProfileFields(userId, fields) {
+    const entries = PROFILE_FIELDS.filter((key) => key in fields).map((key) => [key, fields[key]]);
+    if (entries.length > 0) {
+        await pool.query(
+            `UPDATE accounts SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE user_id = ?`,
+            [...entries.map(([, value]) => value), userId]
+        );
+    }
     return getAccountById(userId);
 }
 
@@ -185,9 +193,20 @@ async function deleteKitchen(userId, kitchenId) {
 
 async function listFollowing(userId) {
     const [rows] = await pool.query(
-        `SELECT a.user_id, a.username, a.avatar_url
+        `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
-         WHERE f.follower_id = ?
+         WHERE f.follower_id = ? AND a.is_active
+         ORDER BY f.created_at DESC`,
+        [userId]
+    );
+    return rows;
+}
+
+async function listFollowers(userId) {
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url, a.bio
+         FROM account_follows f JOIN accounts a ON a.user_id = f.follower_id
+         WHERE f.followee_id = ? AND a.is_active
          ORDER BY f.created_at DESC`,
         [userId]
     );
@@ -197,10 +216,11 @@ async function listFollowing(userId) {
 module.exports = {
     createAccount,
     getAccountById,
-    updateAvatar,
+    updateProfileFields,
     getAccountStats,
     setFollow,
     listFollowing,
+    listFollowers,
     listKitchens,
     countKitchens,
     createKitchen,

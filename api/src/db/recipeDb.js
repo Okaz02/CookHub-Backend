@@ -70,7 +70,7 @@ function escapeLike(value) {
 }
 
 // heat: works with any of these heat sources. tools: needs nothing outside this set (null = no filter).
-async function searchRecipes({ q, heat, tools }, viewerId, limit) {
+async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
 
@@ -90,6 +90,10 @@ async function searchRecipes({ q, heat, tools }, viewerId, limit) {
     } else if (tools !== null) {
         conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");
     }
+    if (servings !== null) {
+        conditions.push('rc.servings = ?');
+        params.push(servings);
+    }
 
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
@@ -99,6 +103,19 @@ async function searchRecipes({ q, heat, tools }, viewerId, limit) {
         [...params, limit]
     );
     return rows;
+}
+
+async function listSetupTags(kind, q, limit) {
+    const [rows] = await pool.query(
+        `SELECT t.name, COUNT(*) AS count
+         FROM recipe_tools t JOIN recipes r ON r.recipe_id = t.recipe_id
+         WHERE t.kind = ? AND r.visibility = 'public' AND t.name LIKE ?
+         GROUP BY t.name
+         ORDER BY count DESC, t.name
+         LIMIT ?`,
+        [kind, `%${escapeLike(q)}%`, limit]
+    );
+    return rows.map((row) => ({ name: row.name, count: Number(row.count) }));
 }
 
 const RECENT_ACTIVITY = `(
@@ -385,6 +402,7 @@ module.exports = {
     listPopularRecipes,
     listActiveRecipes,
     searchRecipes,
+    listSetupTags,
     listFeed,
     listRecipesByOwner,
     listRecipesSharedWith,

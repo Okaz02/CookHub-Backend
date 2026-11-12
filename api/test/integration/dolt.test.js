@@ -192,6 +192,11 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.ok((await ids({ tools: ['鍋', 'フライパン'] })).includes(parentId));
         assert.ok(!(await ids({ tools: ['フライパン'] })).includes(parentId));
         assert.ok((await ids({ q: 'じゃがいも', heat: ['電子レンジ'] })).includes(microwave));
+        assert.ok(!(await ids({ heat: ['電子レンジ'], servings: 99 })).includes(microwave));
+
+        const tags = await recipeDb.listSetupTags('heat', '', 20);
+        assert.ok(tags.some((tag) => tag.name === '電子レンジ' && tag.count >= 1));
+        assert.deepEqual((await recipeDb.listSetupTags('tool', 'ボウル', 20)).map((tag) => tag.name), ['耐熱ボウル']);
     });
 
     await t.test('events feed the activity counts, the follow feed and the active ranking', async () => {
@@ -217,6 +222,15 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.equal(await accountDb.updateKitchen(1, kitchen.id, { ...kitchen, name: '他人' }), null);
         const [tables] = await admin.query("SHOW TABLES AS OF 'HEAD'");
         assert.ok(!tables.map((row) => Object.values(row)[0]).includes('account_kitchens'));
+    });
+
+    await t.test('profiles keep a bio and list both follow directions', async () => {
+        const accountDb = require('../../src/db/accountDb');
+        const updated = await accountDb.updateProfileFields(3, { bio: '週末に煮込み料理を作ります' });
+        assert.equal(updated.bio, '週末に煮込み料理を作ります');
+        assert.equal((await accountDb.updateProfileFields(3, {})).bio, '週末に煮込み料理を作ります');
+        assert.ok((await accountDb.listFollowers(1)).some((row) => row.user_id === 3));
+        assert.ok((await accountDb.listFollowing(3)).some((row) => row.user_id === 1));
     });
 
     await t.test('concurrent writes produce separate commits', async () => {

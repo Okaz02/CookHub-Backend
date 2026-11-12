@@ -9,9 +9,11 @@ const {
     getAccountByTokenHash,
     touchAccessToken,
     getAccountByUsername,
-    updateAvatar,
+    updateProfileFields,
     getAccountStats,
     setFollow,
+    listFollowing,
+    listFollowers,
     searchAccounts,
     listKitchens,
     countKitchens,
@@ -107,13 +109,24 @@ async function getProfile(username, viewerId = null) {
     const stats = await getAccountStats(account.user_id, viewerId);
     return {
         ok: true,
-        data: { user_id: account.user_id, username: account.username, avatar_url: account.avatar_url, ...stats }
+        data: {
+            user_id: account.user_id,
+            username: account.username,
+            avatar_url: account.avatar_url,
+            bio: account.bio,
+            ...stats
+        }
     };
 }
 
 async function updateProfile(userId, payload) {
-    const { avatar_url } = profileUpdateSchema.assert(payload ?? {});
-    return { ok: true, data: await updateAvatar(userId, avatar_url) };
+    return { ok: true, data: await updateProfileFields(userId, profileUpdateSchema.assert(payload ?? {})) };
+}
+
+async function listConnections(username, direction) {
+    const account = await requireAccount(username);
+    const rows = direction === 'followers' ? await listFollowers(account.user_id) : await listFollowing(account.user_id);
+    return { ok: true, data: rows };
 }
 
 async function followAccount(userId, username, following) {
@@ -166,6 +179,7 @@ module.exports = {
     removeKitchen,
     searchUsers,
     getProfile,
+    listConnections,
     updateProfile,
     followAccount,
     registerAccount,

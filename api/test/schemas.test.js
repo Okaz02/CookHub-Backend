@@ -5,7 +5,7 @@ require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const { loadModule } = require('./helpers');
 
 const { createRecipeSchema: recipeSchema, searchQuerySchema } = loadModule('schemas/recipeSchemas.js');
-const { registerSchema } = loadModule('schemas/accountSchemas.js');
+const { registerSchema, profileUpdateSchema } = loadModule('schemas/accountSchemas.js');
 
 test('画像URLは http(s) だけを受け付ける', () => {
     assert.ok(recipeSchema({ title: 'a', thumbnail: 'javascript:alert(1)' }) instanceof ArkErrors);
@@ -35,4 +35,16 @@ test('検索の件数は既定50件で、100件まで', () => {
     assert.equal(searchQuerySchema({ q: ' 肉 ' }).q, '肉');
     assert.equal(searchQuerySchema({ q: '肉' }).limit, 50);
     assert.ok(searchQuerySchema({ q: '肉', limit: '1000' }) instanceof ArkErrors);
+});
+
+test('人数だけでも検索でき、人数は1〜99', () => {
+    assert.equal(searchQuerySchema({ servings: '4' }).servings, 4);
+    assert.ok(searchQuerySchema({ servings: '0' }) instanceof ArkErrors);
+});
+
+test('自己紹介は300文字までで、空にすると消える', () => {
+    assert.equal(profileUpdateSchema({ bio: ' 煮込み好き ' }).bio, '煮込み好き');
+    assert.equal(profileUpdateSchema({ bio: '  ' }).bio, null);
+    assert.ok(!('avatar_url' in profileUpdateSchema({ bio: 'a' })));
+    assert.ok(profileUpdateSchema({ bio: 'a'.repeat(301) }) instanceof ArkErrors);
 });

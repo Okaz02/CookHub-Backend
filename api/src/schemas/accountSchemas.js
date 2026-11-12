@@ -16,11 +16,14 @@ const loginSchema = type({
     password: type('1 <= string <= 72')
 });
 
+const blankToNull = (value) => (typeof value === 'string' && value.trim() === '' ? null : value?.trim() ?? null);
+
 const profileUpdateSchema = type({
-    avatar_url: type('string | null')
-        .pipe((value) => (typeof value === 'string' && value.trim() === '' ? null : value?.trim() ?? null))
+    'avatar_url?': type('string | null')
+        .pipe(blankToNull)
         .to('string <= 512 | null')
-        .narrow((value, ctx) => value === null || /^https?:\/\//i.test(value) || ctx.mustBe('an http(s) URL'))
+        .narrow((value, ctx) => value === null || /^https?:\/\//i.test(value) || ctx.mustBe('an http(s) URL')),
+    'bio?': type('string | null').pipe(blankToNull).to('string <= 300 | null')
 });
 
 const setupList = (maxItems) => type('string.trim').to('1 <= string <= 100').array().atMostLength(maxItems).default(() => []);

@@ -8,6 +8,7 @@ const {
     updateProfile,
     followAccount,
     searchUsers,
+    listConnections,
     listMyKitchens,
     addKitchen,
     editKitchen,
@@ -47,6 +48,14 @@ router.get('/:username', optionalAuth, asyncHandler(async (req, res) => {
 
 router.get('/:username/recipes', optionalAuth, asyncHandler(async (req, res) => {
     res.status(200).json(await listRecipesOfUser(req.params.username, req.account?.user_id ?? null));
+}));
+
+router.get('/:username/followers', asyncHandler(async (req, res) => {
+    res.status(200).json(await listConnections(req.params.username, 'followers'));
+}));
+
+router.get('/:username/following', asyncHandler(async (req, res) => {
+    res.status(200).json(await listConnections(req.params.username, 'following'));
 }));
 
 router.post('/:username/follow', requireAuth, asyncHandler(async (req, res) => {

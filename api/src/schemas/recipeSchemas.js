@@ -100,9 +100,16 @@ const searchQuerySchema = type({
     q: type('string.trim').to('string <= 100').default(''),
     heat: csv().default(''),
     'tools?': csv(),
+    'servings?': type('string | number').pipe(toNumber).to('1 <= number.integer <= 99'),
     limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 100').default(50)
 }).narrow((query, ctx) => query.q !== '' || query.heat.length > 0 || query.tools !== undefined
-    || ctx.mustBe('a search with a keyword or a filter'));
+    || query.servings !== undefined || ctx.mustBe('a search with a keyword or a filter'));
+
+const setupTagQuerySchema = type({
+    kind: "'heat' | 'tool'",
+    q: type('string.trim').to('string <= 100').default(''),
+    limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 50').default(20)
+});
 
 const userSearchSchema = type({
     q: type('string.trim').to('1 <= string <= 100'),
@@ -149,6 +156,7 @@ module.exports = {
     updateRecipeSchema,
     forkSchema,
     searchQuerySchema,
+    setupTagQuerySchema,
     userSearchSchema,
     pullRequestSchema,
     issueSchema,
