@@ -1,13 +1,11 @@
 const mysql = require('mysql2/promise');
 
-const pool = mysql.createPool({
+const connectionConfig = {
     host: process.env.DOLT_HOST,
     port: process.env.DOLT_PORT,
     user: process.env.DOLT_USER,
     password: process.env.DOLT_PASSWORD,
     database: process.env.DOLT_DATABASE,
-    waitForConnections: true,
-    connectionLimit: 10,
     timezone: 'Z',
     decimalNumbers: true,
     typeCast(field, next) {
@@ -17,10 +15,21 @@ const pool = mysql.createPool({
         }
         return next();
     }
+};
+
+const pool = mysql.createPool({
+    ...connectionConfig,
+    waitForConnections: true,
+    connectionLimit: 10
 });
 
 pool.on('error', (error) => {
-    console.error('Dolt の予期しない接続エラー:', error);
+    console.error('Unexpected Dolt connection error:', error);
 });
 
-module.exports = { pool };
+// Branch switching (USE db/branch) must not leak into pooled connections.
+function createDedicatedConnection() {
+    return mysql.createConnection(connectionConfig);
+}
+
+module.exports = { pool, createDedicatedConnection, databaseName: connectionConfig.database };

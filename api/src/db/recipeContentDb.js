@@ -1,0 +1,390 @@
+const crypto = require('crypto');
+const { pool, createDedicatedConnection, databaseName } = require('./pool');
+const { commitAuthor, commitAs, firstRow } = require('../clients/doltClient');
+
+const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
+// A fork's title names the fork, so it is never proposed back to the parent.
+const MERGEABLE_INFO_COLUMNS = ['description', 'thumbnail', 'servings'];
+
+const LINE_TABLES = {
+    ingredients: { table: 'recipe_ingredients', columns: ['name', 'amount', 'unit'] },
+    steps: { table: 'recipe_steps', columns: ['body', 'image_url'] }
+};
+
+const VERSIONED_TABLES = ['recipe_contents', 'recipe_tools', 'recipe_ingredients', 'recipe_steps'];
+
+const LINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function asOf(commitHash) {
+    return commitHash ? ' AS OF ?' : '';
+}
+
+function withAsOf(commitHash, params) {
+    return commitHash ? [commitHash, ...params] : params;
+}
+
+async function readContent(executor, recipeId, commitHash = null) {
+    const params = withAsOf(commitHash, [recipeId]);
+    const [info] = await executor.query(
+        `SELECT ${INFO_COLUMNS.join(', ')} FROM recipe_contents${asOf(commitHash)} WHERE recipe_id = ?`,
+        params
+    );
+    if (!info[0]) {
+        return null;
+    }
+
+    const [[tools], [ingredients], [steps]] = await Promise.all([
+        executor.query(`SELECT name FROM recipe_tools${asOf(commitHash)} WHERE recipe_id = ? ORDER BY name`, params),
+        executor.query(
+            `SELECT line_id AS id, name, amount, unit FROM recipe_ingredients${asOf(commitHash)}
+             WHERE recipe_id = ? ORDER BY sort_order, line_id`,
+            params
+        ),
+        executor.query(
+            `SELECT line_id AS id, body, image_url FROM recipe_steps${asOf(commitHash)}
+             WHERE recipe_id = ? ORDER BY sort_order, line_id`,
+            params
+        )
+    ]);
+
+    return { ...info[0], tools: tools.map((row) => row.name), ingredients, steps };
+}
+
+async function listToolsByRecipeIds(recipeIds) {
+    if (recipeIds.length === 0) {
+        return new Map();
+    }
+    const [rows] = await pool.query(
+        'SELECT recipe_id, name FROM recipe_tools WHERE recipe_id IN (?) ORDER BY name',
+        [recipeIds]
+    );
+    const toolsById = new Map(recipeIds.map((id) => [id, []]));
+    rows.forEach((row) => toolsById.get(row.recipe_id).push(row.name));
+    return toolsById;
+}
+
+function assignLineIds(rows) {
+    const seen = new Set();
+    return rows.map((row) => {
+        const id = typeof row.id === 'string' && LINE_ID_PATTERN.test(row.id) && !seen.has(row.id)
+            ? row.id
+            : crypto.randomUUID();
+        seen.add(id);
+        return { ...row, id };
+    });
+}
+
+async function writeLines(connection, recipeId, { table, columns }, rows) {
+    const lines = assignLineIds(rows);
+    const keepIds = lines.map((line) => line.id);
+
+    if (keepIds.length > 0) {
+        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id NOT IN (?)`, [recipeId, keepIds]);
+    } else {
+        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
+    }
+
+    const updates = ['sort_order', ...columns].map((column) => `${column} = VALUES(${column})`).join(', ');
+    for (const [index, line] of lines.entries()) {
+        await connection.query(
+            `INSERT INTO ${table} (recipe_id, line_id, sort_order, ${columns.join(', ')})
+             VALUES (?, ?, ?, ${columns.map(() => '?').join(', ')})
+             ON DUPLICATE KEY UPDATE ${updates}`,
+            [recipeId, line.id, index, ...columns.map((column) => line[column] ?? null)]
+        );
+    }
+}
+
+async function writeTools(connection, recipeId, tools) {
+    const names = [...new Set(tools)];
+    if (names.length > 0) {
+        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name NOT IN (?)', [recipeId, names]);
+        await connection.query(
+            'INSERT IGNORE INTO recipe_tools (recipe_id, name) VALUES ?',
+            [names.map((name) => [recipeId, name])]
+        );
+    } else {
+        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ?', [recipeId]);
+    }
+}
+
+// Omitted list fields keep their current rows.
+async function writeContent(connection, recipeId, content) {
+    await connection.query(
+        `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
+         VALUES (?, ${INFO_COLUMNS.map(() => '?').join(', ')})
+         ON DUPLICATE KEY UPDATE ${INFO_COLUMNS.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
+        [recipeId, ...INFO_COLUMNS.map((column) => content[column] ?? null)]
+    );
+    if (content.tools) {
+        await writeTools(connection, recipeId, content.tools);
+    }
+    for (const [key, spec] of Object.entries(LINE_TABLES)) {
+        if (content[key]) {
+            await writeLines(connection, recipeId, spec, content[key]);
+        }
+    }
+}
+
+async function copyContent(connection, fromRecipeId, toRecipeId) {
+    await connection.query(
+        `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
+         SELECT ?, ${INFO_COLUMNS.join(', ')} FROM recipe_contents WHERE recipe_id = ?`,
+        [toRecipeId, fromRecipeId]
+    );
+    await connection.query(
+        'INSERT INTO recipe_tools (recipe_id, name) SELECT ?, name FROM recipe_tools WHERE recipe_id = ?',
+        [toRecipeId, fromRecipeId]
+    );
+    for (const { table, columns } of Object.values(LINE_TABLES)) {
+        const list = ['line_id', 'sort_order', ...columns].join(', ');
+        await connection.query(
+            `INSERT INTO ${table} (recipe_id, ${list}) SELECT ?, ${list} FROM ${table} WHERE recipe_id = ?`,
+            [toRecipeId, fromRecipeId]
+        );
+    }
+}
+
+async function deleteContent(connection, recipeId) {
+    for (const table of VERSIONED_TABLES) {
+        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
+    }
+}
+
+const DIFF_SELECTS = {
+    info: {
+        table: 'recipe_contents',
+        columns: INFO_COLUMNS,
+        orderBy: ''
+    },
+    tools: {
+        table: 'recipe_tools',
+        columns: ['name'],
+        orderBy: 'ORDER BY to_name, from_name'
+    },
+    ingredients: {
+        table: 'recipe_ingredients',
+        columns: ['line_id', 'sort_order', ...LINE_TABLES.ingredients.columns],
+        orderBy: 'ORDER BY to_sort_order, from_sort_order'
+    },
+    steps: {
+        table: 'recipe_steps',
+        columns: ['line_id', 'sort_order', ...LINE_TABLES.steps.columns],
+        orderBy: 'ORDER BY to_sort_order, from_sort_order'
+    }
+};
+
+function diffColumns(columns) {
+    return ['diff_type', ...columns.flatMap((column) => [`from_${column}`, `to_${column}`])].join(', ');
+}
+
+async function readDiff(executor, recipeId, { source, sourceParams = [], where = 'TRUE', whereParams = [] }) {
+    const entries = await Promise.all(Object.entries(DIFF_SELECTS).map(async ([key, spec]) => {
+        const [rows] = await executor.query(
+            `SELECT ${diffColumns(spec.columns)} FROM ${source(spec.table)}
+             WHERE (to_recipe_id = ? OR from_recipe_id = ?) AND ${where} ${spec.orderBy}`,
+            [...sourceParams, recipeId, recipeId, ...whereParams]
+        );
+        return [key, rows];
+    }));
+    return Object.fromEntries(entries);
+}
+
+const COMMIT_HASHES = VERSIONED_TABLES
+    .map((table) => `SELECT to_commit FROM dolt_diff_${table} WHERE to_recipe_id = ? OR from_recipe_id = ?`)
+    .join(' UNION ');
+
+function commitHashParams(recipeId) {
+    return VERSIONED_TABLES.flatMap(() => [recipeId, recipeId]);
+}
+
+async function listCommits(recipeId, limit = 100) {
+    const [rows] = await pool.query(
+        `SELECT commit_hash, message, committer, date
+         FROM dolt_log
+         WHERE commit_hash IN (${COMMIT_HASHES})
+         ORDER BY date DESC
+         LIMIT ?`,
+        [...commitHashParams(recipeId), limit]
+    );
+    return rows;
+}
+
+async function getCommit(recipeId, commitHash) {
+    const [rows] = await pool.query(
+        `SELECT commit_hash, message, committer, date
+         FROM dolt_log
+         WHERE commit_hash = ? AND commit_hash IN (${COMMIT_HASHES})`,
+        [commitHash, ...commitHashParams(recipeId)]
+    );
+    if (!rows[0]) {
+        return null;
+    }
+    const changes = await readDiff(pool, recipeId, {
+        source: (table) => `dolt_diff_${table}`,
+        where: 'to_commit = ?',
+        whereParams: [commitHash]
+    });
+    return { ...rows[0], changes };
+}
+
+// Dolt computes what the fork changed since it last matched its parent.
+async function readForkChanges(executor, forkRecipeId, baseCommit) {
+    const changes = await readDiff(executor, forkRecipeId, {
+        source: (table) => `DOLT_DIFF(?, 'HEAD', '${table}')`,
+        sourceParams: [baseCommit]
+    });
+    changes.info = changes.info
+        .filter((row) => changedColumns(row, MERGEABLE_INFO_COLUMNS).length > 0)
+        .map(({ from_title, to_title, ...row }) => row);
+    return changes;
+}
+
+function hasChanges(changes) {
+    return Object.values(changes).some((rows) => rows.length > 0);
+}
+
+function sameValue(a, b) {
+    return (a ?? null) === (b ?? null) || (a != null && b != null && String(a) === String(b));
+}
+
+function changedColumns(row, columns) {
+    if (row.diff_type === 'added') {
+        return columns;
+    }
+    return columns.filter((column) => !sameValue(row[`from_${column}`], row[`to_${column}`]));
+}
+
+async function applyLineChanges(connection, recipeId, { table, columns }, rows) {
+    for (const row of rows) {
+        if (row.diff_type === 'removed') {
+            await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id = ?`, [recipeId, row.from_line_id]);
+            continue;
+        }
+        const allColumns = ['sort_order', ...columns];
+        const changed = changedColumns(row, allColumns);
+        if (changed.length === 0) {
+            continue;
+        }
+        await connection.query(
+            `INSERT INTO ${table} (recipe_id, line_id, ${allColumns.join(', ')})
+             VALUES (?, ?, ${allColumns.map(() => '?').join(', ')})
+             ON DUPLICATE KEY UPDATE ${changed.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
+            [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])]
+        );
+    }
+}
+
+async function applyChanges(connection, recipeId, changes) {
+    for (const row of changes.info) {
+        const changed = changedColumns(row, MERGEABLE_INFO_COLUMNS);
+        if (row.diff_type === 'removed' || changed.length === 0) {
+            continue;
+        }
+        await connection.query(
+            `UPDATE recipe_contents SET ${changed.map((column) => `${column} = ?`).join(', ')} WHERE recipe_id = ?`,
+            [...changed.map((column) => row[`to_${column}`]), recipeId]
+        );
+    }
+    for (const row of changes.tools) {
+        if (row.diff_type === 'removed') {
+            await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name = ?', [recipeId, row.from_name]);
+        } else if (row.diff_type === 'added') {
+            await connection.query('INSERT IGNORE INTO recipe_tools (recipe_id, name) VALUES (?, ?)', [recipeId, row.to_name]);
+        }
+    }
+    await applyLineChanges(connection, recipeId, LINE_TABLES.ingredients, changes.ingredients);
+    await applyLineChanges(connection, recipeId, LINE_TABLES.steps, changes.steps);
+}
+
+async function readConflicts(connection) {
+    const [tables] = await connection.query('SELECT `table`, num_conflicts FROM dolt_conflicts');
+    return tables.map((row) => ({ table: row.table, count: Number(row.num_conflicts) }));
+}
+
+/**
+ * Merges a fork into its parent with DOLT_MERGE. The fork's changes since baseCommit are
+ * replayed onto the parent's rows on a short-lived branch rooted at baseCommit, so Dolt
+ * performs the three-way merge against the parent's own edits. The branch is always deleted.
+ *
+ * @returns {Promise<{status: 'empty'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
+ */
+async function mergeFork({ label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, message, onMerged }) {
+    const connection = await createDedicatedConnection();
+    const branch = `merge-${label}-${crypto.randomBytes(4).toString('hex')}`;
+    let branchCreated = false;
+
+    try {
+        const changes = await readForkChanges(connection, forkRecipeId, baseCommit);
+        if (!hasChanges(changes)) {
+            return { status: 'empty' };
+        }
+        const proposerAuthor = await commitAuthor(connection, proposerId);
+        const mergerAuthor = await commitAuthor(connection, mergerId);
+
+        await connection.query('CALL DOLT_BRANCH(?, ?)', [branch, baseCommit]);
+        branchCreated = true;
+
+        await connection.query(`USE \`${databaseName}/${branch}\``);
+        await connection.beginTransaction();
+        await applyChanges(connection, parentRecipeId, changes);
+        await commitAs(connection, message, proposerAuthor);
+        await connection.commit();
+        await connection.query(`USE \`${databaseName}\``);
+
+        await connection.query('SET autocommit = 0');
+        const [mergeResult] = await connection.query(
+            "CALL DOLT_MERGE(?, '--no-ff', '--author', ?, '-m', ?)",
+            [branch, mergerAuthor, message]
+        );
+        const merge = firstRow(mergeResult);
+        if (Number(merge.conflicts) > 0) {
+            const conflicts = await readConflicts(connection);
+            await connection.query('ROLLBACK');
+            return { status: 'conflict', conflicts };
+        }
+
+        await onMerged(connection, merge.hash);
+        await connection.query('COMMIT');
+        return { status: 'merged', commit: merge.hash };
+    } catch (error) {
+        await connection.query('ROLLBACK').catch(() => {});
+        throw error;
+    } finally {
+        await connection.query('SET autocommit = 1').catch(() => {});
+        await connection.query(`USE \`${databaseName}\``).catch(() => {});
+        if (branchCreated) {
+            await connection.query("CALL DOLT_BRANCH('-D', ?)", [branch]).catch((error) => {
+                console.error(`Failed to delete merge branch ${branch}:`, error.message);
+            });
+        }
+        await connection.end();
+    }
+}
+
+async function deleteStaleMergeBranches() {
+    const [rows] = await pool.query("SELECT name FROM dolt_branches WHERE name LIKE 'merge-%'");
+    for (const { name } of rows) {
+        await pool.query("CALL DOLT_BRANCH('-D', ?)", [name]);
+    }
+}
+
+async function headCommit(executor = pool) {
+    const [rows] = await executor.query("SELECT HASHOF('HEAD') AS hash");
+    return rows[0].hash;
+}
+
+module.exports = {
+    readContent,
+    listToolsByRecipeIds,
+    writeContent,
+    copyContent,
+    deleteContent,
+    listCommits,
+    getCommit,
+    readForkChanges,
+    hasChanges,
+    mergeFork,
+    deleteStaleMergeBranches,
+    headCommit
+};

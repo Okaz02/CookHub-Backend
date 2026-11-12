@@ -1,4 +1,5 @@
 const { pool } = require('./pool');
+const { commitInTransaction } = require('../clients/doltClient');
 
 async function withTransaction(work) {
     const connection = await pool.getConnection();
@@ -15,4 +16,12 @@ async function withTransaction(work) {
     }
 }
 
-module.exports = { withTransaction };
+async function withVersionedTransaction(userId, message, work) {
+    return withTransaction(async (connection) => {
+        const result = await work(connection);
+        const commit = await commitInTransaction(connection, message, userId);
+        return { result, commit };
+    });
+}
+
+module.exports = { withTransaction, withVersionedTransaction };

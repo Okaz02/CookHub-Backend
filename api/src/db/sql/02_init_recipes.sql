@@ -1,0 +1,66 @@
+USE cookhub;
+
+-- Unversioned registry. base_commit is the commit at which a fork last matched its parent;
+-- proposals replay the fork's changes since then onto the parent.
+CREATE TABLE recipes (
+    recipe_id        INT                         NOT NULL AUTO_INCREMENT,
+    owner_id         INT                         NOT NULL,
+    parent_recipe_id INT                         NULL,
+    visibility       ENUM('public', 'private')   NOT NULL DEFAULT 'public',
+    base_commit      VARCHAR(64)                 NULL,
+    created_at       TIMESTAMP                   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP                   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipe_id),
+    KEY idx_recipes_owner_id (owner_id),
+    KEY idx_recipes_parent_recipe_id (parent_recipe_id),
+    KEY idx_recipes_updated_at (updated_at)
+);
+
+CREATE TABLE recipe_collaborators (
+    recipe_id  INT       NOT NULL,
+    user_id    INT       NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipe_id, user_id),
+    KEY idx_recipe_collaborators_user_id (user_id)
+);
+
+CREATE TABLE recipe_stars (
+    recipe_id  INT       NOT NULL,
+    user_id    INT       NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recipe_id, user_id),
+    KEY idx_recipe_stars_user_id (user_id)
+);
+
+CREATE TABLE recipe_pull_requests (
+    id                 INT                                NOT NULL AUTO_INCREMENT,
+    target_recipe_id   INT                                NOT NULL,
+    source_recipe_id   INT                                NOT NULL,
+    user_id            INT                                NOT NULL,
+    title              VARCHAR(255)                       NOT NULL,
+    content            TEXT                               NULL,
+    status             ENUM('open', 'merged', 'closed')   NOT NULL DEFAULT 'open',
+    merged_commit_hash VARCHAR(64)                        NULL,
+    created_at         TIMESTAMP                          NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TIMESTAMP                          NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    merged_at          TIMESTAMP                          NULL,
+    closed_at          TIMESTAMP                          NULL,
+    PRIMARY KEY (id),
+    KEY idx_recipe_pull_requests_target_recipe_id (target_recipe_id),
+    KEY idx_recipe_pull_requests_source_recipe_id (source_recipe_id),
+    KEY idx_recipe_pull_requests_user_id (user_id)
+);
+
+CREATE TABLE recipe_issues (
+    id         INT                       NOT NULL AUTO_INCREMENT,
+    recipe_id  INT                       NOT NULL,
+    user_id    INT                       NOT NULL,
+    title      VARCHAR(255)              NOT NULL,
+    content    TEXT                      NULL,
+    status     ENUM('open', 'closed')    NOT NULL DEFAULT 'open',
+    created_at TIMESTAMP                 NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP                 NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    closed_at  TIMESTAMP                 NULL,
+    PRIMARY KEY (id),
+    KEY idx_recipe_issues_recipe_id (recipe_id)
+);
