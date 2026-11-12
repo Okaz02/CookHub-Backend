@@ -1,6 +1,5 @@
 require('dotenv').config();
-// arktype 本体より先に読み込む。
-// フォーク・更新では DB 行に入力を重ねて検証するので、入力ではない列を落とす
+// Must load before arktype. Updates validate DB rows merged with input, so extra columns are dropped.
 require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const express = require('express');
 const cors = require('cors');
@@ -9,6 +8,8 @@ const { ArkErrors } = require('arktype');
 const config = require('./config');
 const accountRoutes = require('./routes/accountRoutes');
 const recipeRoutes = require('./routes/recipeRoutes');
+const uploadRoutes = require('./routes/uploadRoutes');
+const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 if (config.trustProxy !== null) {
@@ -20,8 +21,10 @@ app.use(express.json({ limit: '200kb' }));
 
 app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
+app.use('/api/uploads', uploadRoutes);
+app.use('/api/users', userRoutes);
 
-// .assert() で投げられた ArkErrors は TraversalError に包まれて来る
+// .assert() wraps ArkErrors in a TraversalError.
 function toSchemaIssues(error) {
     return error instanceof ArkErrors ? error : error?.arkErrors;
 }
@@ -40,7 +43,7 @@ app.use((error, req, res, next) => {
         res.status(status).json({ error: 'サーバーでエラーが発生しました' });
         return;
     }
-    res.status(status).json({ error: error.message });
+    res.status(status).json({ error: error.message, ...(error.details ?? {}) });
 });
 
 module.exports = app;
