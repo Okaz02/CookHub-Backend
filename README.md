@@ -59,7 +59,8 @@ service層の関数名は、内部で権限チェックを行うものだけ `Ch
 | `recipe_pull_requests.status` | `open`（提案中）/ `merged`（取り込み済み）/ `closed`（見送り） |
 
 レシピの公開状態は `recipe_status` の `ENUM` で持つ。値は `public` / `private` /
-`public_draft` / `private_draft`。単独の真偽値は `is_active` のような `is_` で始まる
+`public_draft` / `private_draft`。`private` と下書き（`*_draft`）は**メンバー**
+（オーナーと `recipe_collaborators` の共同編集者）にだけ見える。単独の真偽値は `is_active` のような `is_` で始まる
 `BOOLEAN` の列にする（`mysql2` の `typeCast` がこの名前を見て `true` / `false` に直す）。
 
 ### 入力の検証
@@ -101,6 +102,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 | `recipe_pull_requests` | プルリクエスト（`source_recipe_id` → `target_recipe_id`）        |
 | `recipe_issues`        | レシピへの Issue（`status` は `open` / `closed`）                |
 | `recipe_stars`         | いいね（`recipe_id` と `user_id` の組）。`stars_count` はここから数える |
+| `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
 | `account_credentials`  | パスワードの bcrypt ハッシュ（履歴対象外）                       |
 | `rate_limit_hits`      | ログイン・登録の回数制限の記録（履歴対象外）                     |
 
@@ -124,6 +126,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 10_init_account_credentials.sql       account_credentials
 11_init_rate_limit_hits.sql           rate_limit_hits
 12_init_dolt_ignore.sql               履歴対象外のテーブルを dolt_ignore に登録する
+13_init_recipe_collaborators.sql      recipe_collaborators
 99_dolt_commit.sql                    初期スキーマを Dolt にコミットする
 ```
 
@@ -141,6 +144,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 | `07_pull_request_close_and_stars.sql` | プルリクエストの `closed`・`closed_at` を追加、`recipe_stars` を作成し `recipes.stars_count` を削除、`parent_recipe_id` に索引を追加 |
 | `08_move_secrets_out_of_history.sql` | パスワードハッシュを `account_credentials` に、トークンを `auth_tokens` に移して履歴対象外にする。既存のトークンはすべて無効になる |
 | `09_clear_invalid_image_urls.sql` | `http(s)` 以外の `thumbnail` / `image_url` を `NULL` にする |
+| `10_add_recipe_collaborators.sql` | 共同編集者の `recipe_collaborators` を作成する |
 
 `08` を流しても、それ以前のコミットに残っているパスワードハッシュとトークンのハッシュは消えない。
 過去の履歴からも消したい場合は、DBを作り直して（`dolt/data` を消して初期化スクリプトから起動し直す）
@@ -266,18 +270,22 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
 | POST | `/api/recipes` | 必須 | 必須 `title` | レシピ作成 |
 | GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ一覧 |
+| GET | `/api/recipes/shared` | 必須 | なし | 共同編集者として招待されているレシピ一覧 |
 | GET | `/api/recipes/trend` | 任意 | なし | 公開レシピ一覧 |
 | GET | `/api/recipes/pull-requests/mine` | 必須 | なし | 自分が送ったプルリクエスト一覧 |
 | GET | `/api/recipes/:id` | 任意 | なし | レシピ詳細 |
 | GET | `/api/recipes/:id/commits` | 任意 | なし | 変更履歴の一覧 |
 | GET | `/api/recipes/:id/commits/:commitId` | 任意 | なし | 変更履歴1件の詳細（その時点のレシピを含む） |
-| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（オーナーのみ） |
+| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（メンバーのみ） |
 | GET | `/api/recipes/:id/family` | 任意 | なし | 派生ツリー（家系図） |
 | POST | `/api/recipes/:id/star` | 必須 | なし | いいね |
 | DELETE | `/api/recipes/:id/star` | 必須 | なし | いいねの取り消し |
 | POST | `/api/recipes/:id/fork` | 必須 | 任意（全項目） | レシピを複製（アレンジ / 移植） |
-| PATCH | `/api/recipes/:id` | 必須 | 任意（送った項目だけ更新） | レシピ編集（オーナーのみ） |
+| PATCH | `/api/recipes/:id` | 必須 | 任意（送った項目だけ更新） | レシピ編集（メンバーのみ。`recipe_status` の変更はオーナーのみ） |
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
+| GET | `/api/recipes/:id/collaborators` | 任意 | なし | オーナーと共同編集者の一覧（メンバーのみ） |
+| POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` | 共同編集者を追加（オーナーのみ） |
+| DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
 | GET | `/api/recipes/:id/pull-requests` | 任意 | なし | そのレシピに届いたプルリクエスト一覧 |
 | POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | プルリクエスト作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | プルリクエスト詳細と Before/After（`:id` = **プルリクエストのID**） |
@@ -363,7 +371,15 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 
 必要なもの: **トークンのみ**（そのトークンの持ち主のレシピを返す）。ボディは読まれない。
 
-- `200`: `{ "ok": true, "data": [...] }` — 自分のレシピを作成日時の新しい順に返す（非公開も含む）
+- `200`: `{ "ok": true, "data": [...] }` — 自分のレシピを作成日時の新しい順に返す（非公開も含む）。
+  共同編集者として招待されたレシピは含まない（`GET /api/recipes/shared` で取る）
+
+### GET /api/recipes/shared
+
+必要なもの: **トークンのみ**。ボディは読まれない。
+
+- `200`: `{ "ok": true, "data": [...] }` — 共同編集者になっているレシピを更新日時の新しい順に返す
+  （メンバーのみ・下書きも含む。各レシピの `permissions` は `admin: false, push: true`）
 
 ### GET /api/recipes/trend
 
@@ -397,17 +413,19 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 「tanaka/肉じゃが」のような表示名を出したい場合は `owner.username` と `title` から
 クライアント側で組み立てる。
 
-`permissions` は閲覧者から見た権限で、`admin`（オーナーか）、`push`（= `admin`、
-書き換えてよいか）、`pull`（公開レシピか、オーナー自身。中身を見てよいか）を持つ。
+`permissions` は閲覧者から見た権限で、`admin`（オーナーか。削除・公開範囲の変更・メンバー管理ができる）、
+`push`（メンバー＝オーナーか共同編集者か。書き換えてよいか）、`pull`（公開レシピか、メンバー。
+中身を見てよいか）を持つ。
 
 ### GET /api/recipes/:id
 
-必要なもの: 公開レシピなら**なし**。非公開レシピはオーナーのトークンが要る（無いと `403`）。
+必要なもの: 公開レシピなら**なし**。非公開・下書きのレシピはメンバー（オーナーか共同編集者）の
+トークンが要る（無いと `403`）。
 
 - `200`: レシピ詳細。一覧の形に加えて `environment` / `ingredients` / `steps` と、
   直近のコミット `latest_commit`、閲覧者がいいね済みかどうかの `starred` が入る
 - `400`: `:id` が数値でない
-- `403`: 非公開レシピで、自分のものではない
+- `403`: 非公開・下書きのレシピで、メンバーではない
 - `404`: レシピが無い
 
 ### GET /api/recipes/:id/commits
@@ -438,18 +456,18 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
   （`added` / `modified` / `removed`）と変更前 `from_*` / 変更後 `to_*` の値を持つ。
   `snapshot` にはそのコミット時点のレシピ（`title` / `description` / `thumbnail` /
   `recipe_status` / `environment` / `ingredients` / `steps`）が入る（その時点でレシピが無ければ `null`）
-- `403`: 非公開レシピで、自分のものではない
+- `403`: 非公開・下書きのレシピで、メンバーではない
 - `404`: レシピまたはコミットが無い（そのレシピに触れていないコミットも `404`）
 
 ### POST /api/recipes/:id/commits/:commitId/restore
 
-必要なもの: **オーナーのトークン**。ボディは**任意**で、読まれるのは `commit_message` だけ。
+必要なもの: **メンバー（オーナーか共同編集者）のトークン**。ボディは**任意**で、読まれるのは `commit_message` だけ。
 
 そのコミット時点の `title` / `description` / `thumbnail` / `environment` / `ingredients` / `steps` で
 レシピを上書きする。公開状態（`recipe_status`）は今のまま変えない。戻した操作も新しいコミットとして残る。
 
 - `200`: 戻したあとのレシピ
-- `403`: 自分のレシピではない
+- `403`: メンバーではない
 - `404`: レシピ・コミットが無い、またはその時点にレシピが存在しない
 - `409`: その時点のタイトルと同じ名前のレシピを既に持っている
 
@@ -503,13 +521,14 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 - `201`: 複製されたレシピ。`is_fork: true` と派生元の `parent_recipe_id` が入る
 - `400`: `fork_type` が `"arrange"` / `"port"` 以外
 - `401`: トークンが未指定または無効
-- `403`: 非公開レシピで、自分のものではない
+- `403`: 非公開・下書きのレシピで、メンバーではない
 - `404`: 元レシピが無い
 - `409`: 同じ名前のレシピを既に持っている（`title` を指定して複製する）
 
 ### PATCH /api/recipes/:id
 
-必要なもの: **オーナーのトークン**（他人のレシピは `403`）＋ **ボディ**。
+必要なもの: **メンバー（オーナーか共同編集者）のトークン**（それ以外は `403`）＋ **ボディ**。
+共同編集者は `recipe_status` を今と違う値にできない（`403`）。同じ値を送るのは構わない。
 ボディは `POST /api/recipes` と同じ形だが、**送られてきた項目だけ**が書き換わり、
 省略した項目は現状維持になる（`title` も省略できる）。
 `environment` / `ingredients` / `steps` は**配列を渡したときだけ**丸ごと差し替えられる
@@ -523,18 +542,46 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 
 - `200`: 更新後のレシピ
 - `400`: 型・長さがスキーマに合わない / `:id` が数値でない
-- `403`: 自分のレシピではない
+- `403`: メンバーではない / 共同編集者が `recipe_status` を変えようとした
 - `404`: レシピが無い
 - `409`: 同じ名前のレシピを既に持っている
 
 ### DELETE /api/recipes/:id
 
 必要なもの: **オーナーのトークンのみ**（他人のレシピは `403`）。ボディは読まれない。
-材料・手順・必須環境・そのレシピが関わるプルリクエストも一緒に削除される。
+材料・手順・必須環境・共同編集者・そのレシピが関わるプルリクエストも一緒に削除される。
 
 - `200`: `{ "ok": true, "commit": "...", "data": { "id": 1 } }`
 - `403`: 自分のレシピではない
 - `404`: レシピが無い
+
+### GET /api/recipes/:id/collaborators
+
+必要なもの: **メンバー（オーナーか共同編集者）のトークン**。公開レシピでも、誰と共有しているかは
+メンバー以外には見せない。
+
+- `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka" }, "collaborators": [{ "user_id": 2, "username": "sato", "created_at": "..." }] } }`
+- `403`: メンバーではない
+- `404`: レシピが無い
+
+### POST /api/recipes/:id/collaborators
+
+必要なもの: **オーナーのトークン** ＋ **ボディ** `{ "username": "sato" }`。
+追加された人はそのレシピを閲覧・編集できるようになる（`private` や下書きでも見える）。
+
+- `201`: 追加した共同編集者 `{ "user_id", "username", "created_at" }`
+- `400`: `username` が無い / オーナー本人を指定した
+- `403`: 自分のレシピではない
+- `404`: レシピ、またはそのユーザー名のアカウントが無い
+- `409`: 既に共同編集者になっている
+
+### DELETE /api/recipes/:id/collaborators/:userId
+
+必要なもの: **オーナーのトークン**（誰でも外せる）か、**`:userId` 本人のトークン**（自分で抜ける）。
+
+- `200`: `{ "ok": true, "commit": "...", "data": { "user_id": 2 } }`
+- `403`: メンバーではない / 共同編集者が他のメンバーを外そうとした
+- `404`: レシピが無い / その人は共同編集者ではない
 
 ### POST /api/recipes/:id/pull-request/create
 

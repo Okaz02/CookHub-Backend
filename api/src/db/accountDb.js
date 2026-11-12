@@ -33,6 +33,14 @@ async function getAccountById(userId) {
     return rows[0] || null;
 }
 
+async function getAccountByUsername(username) {
+    const [rows] = await pool.execute(
+        `SELECT ${accountColumns('a')} FROM accounts a WHERE a.username = ?`,
+        [username]
+    );
+    return rows[0] || null;
+}
+
 async function getAccountCredentialsByUsername(username) {
     const [rows] = await pool.execute(
         `SELECT ${accountColumns('a')}, c.password_hash
@@ -83,6 +91,7 @@ async function touchAccessToken(tokenHash) {
 
 module.exports = {
     createAccount,
+    getAccountByUsername,
     getAccountCredentialsByUsername,
     insertAccessToken,
     deleteAccessToken,

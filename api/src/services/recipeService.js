@@ -1,10 +1,12 @@
 const crypto = require('crypto');
 const recipeDb = require('../db/recipeDb');
+const accountDb = require('../db/accountDb');
 const {
     recipeSchema,
     forkTypeSchema,
     pullRequestSchema,
     issueSchema,
+    collaboratorSchema,
     commitMessageSchema,
     mergeSchema
 } = require('../schemas/recipeSchemas');
@@ -12,14 +14,33 @@ const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
 
-// push / pull は git から借りた名前で、push = 書き換え可、pull = 閲覧可
+// db 層は GROUP_CONCAT の結果（"3,5" / null）を返す
+function toCollaboratorIds(value) {
+    if (Array.isArray(value)) {
+        return value.map(Number);
+    }
+    if (value == null || value === '') {
+        return [];
+    }
+    return String(value).split(',').map(Number);
+}
+
+// メンバー = オーナーと共同編集者。private と下書きはメンバーにだけ見える
+function isRecipeMember(ownerId, collaboratorIds, viewerId) {
+    return viewerId != null
+        && (ownerId === viewerId || toCollaboratorIds(collaboratorIds).includes(viewerId));
+}
+
+// push / pull は git から借りた名前で、push = 書き換え可、pull = 閲覧可。
+// admin（削除・公開範囲の変更・メンバー管理）はオーナーだけ
 function toPermissions(row, viewerId) {
     const admin = viewerId != null && row.user_id === viewerId;
+    const member = isRecipeMember(row.user_id, row.collaborator_ids, viewerId);
 
     return {
         admin,
-        push: admin,
-        pull: admin || row.recipe_status === 'public'
+        push: member,
+        pull: member || row.recipe_status === 'public'
     };
 }
 
@@ -86,14 +107,14 @@ function toRecipeContent(row) {
     };
 }
 
-function canViewByStatus(ownerId, recipeStatus, viewerId) {
-    return (viewerId != null && ownerId === viewerId) || recipeStatus === 'public';
+function canViewByStatus(ownerId, collaboratorIds, recipeStatus, viewerId) {
+    return isRecipeMember(ownerId, collaboratorIds, viewerId) || recipeStatus === 'public';
 }
 
 function toPullRequest(row, viewerId = null) {
-    const canViewSource = canViewByStatus(row.source_owner_id, row.source_recipe_status, viewerId)
+    const canViewSource = canViewByStatus(row.source_owner_id, row.source_collaborator_ids, row.source_recipe_status, viewerId)
         || row.target_owner_id === viewerId;
-    const canViewTarget = canViewByStatus(row.target_owner_id, row.target_recipe_status, viewerId)
+    const canViewTarget = canViewByStatus(row.target_owner_id, row.target_collaborator_ids, row.target_recipe_status, viewerId)
         || row.user_id === viewerId;
 
     return {
@@ -141,6 +162,10 @@ async function requireRecipePermission(recipeId, viewerId, permission, action) {
 
 function requireViewableRecipe(recipeId, viewerId) {
     return requireRecipePermission(recipeId, viewerId, 'pull', '閲覧');
+}
+
+function requireEditableRecipe(recipeId, userId, action) {
+    return requireRecipePermission(recipeId, userId, 'push', action);
 }
 
 function requireAdministrableRecipe(recipeId, userId, action) {
@@ -220,6 +245,73 @@ async function searchRecipesByCurrentUser(userId) {
     return { ok: true, data };
 }
 
+async function searchRecipesSharedWithCurrentUser(userId) {
+    const rows = await recipeDb.listRecipesSharedWithUserId(userId);
+    const data = rows.map((row) => toRecipe(row, userId));
+    return { ok: true, data };
+}
+
+function toCollaborator(row) {
+    return { user_id: row.user_id, username: row.username, created_at: row.created_at };
+}
+
+// メンバー一覧はメンバーにだけ見せる（公開レシピでも、誰と共有しているかは伏せる）
+async function listCheckedCollaborators(recipeId, viewerId = null) {
+    const recipe = await requireEditableRecipe(recipeId, viewerId, 'メンバーを閲覧');
+    const rows = await recipeDb.listCollaborators(recipeId);
+    return {
+        ok: true,
+        data: {
+            owner: { user_id: recipe.user_id, username: recipe.username },
+            collaborators: rows.map(toCollaborator)
+        }
+    };
+}
+
+async function addCheckedCollaborator(userId, recipeId, payload = {}) {
+    const recipe = await requireAdministrableRecipe(recipeId, userId, 'メンバーを追加');
+    const { username } = collaboratorSchema.assert(payload ?? {});
+
+    const account = await accountDb.getAccountByUsername(username);
+    if (!account) {
+        throw httpError(404, `ユーザー「${username}」が見つかりません`);
+    }
+    if (account.user_id === recipe.user_id) {
+        throw httpError(400, 'オーナーは共同編集者に追加できません');
+    }
+
+    try {
+        const { commit } = await recipeDb.addCollaborator(
+            recipeId, account.user_id, userId,
+            `共同編集者を追加: ${account.username} → ${recipe.username}/${recipe.title}`
+        );
+        return { ok: true, commit, data: toCollaborator({ ...account, created_at: new Date().toISOString() }) };
+    } catch (error) {
+        if (isDuplicateEntry(error)) {
+            throw httpError(409, `${account.username} さんは既に共同編集者です`);
+        }
+        throw error;
+    }
+}
+
+// オーナーは誰でも外せる。共同編集者は自分で抜けられる
+async function removeCheckedCollaborator(userId, recipeId, collaboratorId) {
+    const recipe = await requireEditableRecipe(recipeId, userId, 'メンバーを変更');
+    if (!toPermissions(recipe, userId).admin && collaboratorId !== userId) {
+        throw httpError(403, '他のメンバーを外せるのはオーナーだけです');
+    }
+
+    const leaving = collaboratorId === userId;
+    const { removed, commit } = await recipeDb.removeCollaborator(
+        recipeId, collaboratorId, userId,
+        `${leaving ? '共同編集から抜ける' : '共同編集者を外す'}: ${recipe.username}/${recipe.title}`
+    );
+    if (!removed) {
+        throw httpError(404, '共同編集者が見つかりません');
+    }
+    return { ok: true, commit, data: { user_id: collaboratorId } };
+}
+
 async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     const row = await requireViewableRecipe(recipeId, viewerId);
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
@@ -283,15 +375,20 @@ async function applyCheckedRecipeUpdate(userId, recipeId, existing, input, defau
 }
 
 async function updateCheckedRecipe(userId, recipeId, payload = {}) {
-    const existing = await requireAdministrableRecipe(recipeId, userId, '編集');
+    const existing = await requireEditableRecipe(recipeId, userId, '編集');
+    const input = payload ?? {};
+    const changesStatus = input.recipe_status !== undefined && input.recipe_status !== existing.recipe_status;
+    if (changesStatus && !toPermissions(existing, userId).admin) {
+        throw httpError(403, '公開範囲と下書きの切り替えはオーナーだけができます');
+    }
     return applyCheckedRecipeUpdate(
-        userId, recipeId, existing, payload ?? {},
+        userId, recipeId, existing, input,
         (recipe) => `レシピ更新: ${recipe.title}`
     );
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
-    const existing = await requireAdministrableRecipe(recipeId, userId, '復元');
+    const existing = await requireEditableRecipe(recipeId, userId, '復元');
     const { commit_message } = commitMessageSchema.assert(payload ?? {});
 
     const commitRow = await recipeDb.getCommitByRecipeId(recipeId, commitId);
@@ -488,6 +585,10 @@ module.exports = {
     createRecipe,
     forkCheckedRecipe,
     searchRecipesByCurrentUser,
+    searchRecipesSharedWithCurrentUser,
+    listCheckedCollaborators,
+    addCheckedCollaborator,
+    removeCheckedCollaborator,
     getCheckedRecipeDetail,
     getCheckedRecipeCommits,
     getCheckedRecipeCommit,

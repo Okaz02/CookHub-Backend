@@ -2,12 +2,16 @@ const express = require('express');
 const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const validateParams = require('../middleware/validateParams');
-const { recipeParamsSchema, commitParamsSchema } = require('../schemas/recipeSchemas');
+const { recipeParamsSchema, commitParamsSchema, collaboratorParamsSchema } = require('../schemas/recipeSchemas');
 const {
     searchRecipesByStars,
     createRecipe,
     forkCheckedRecipe,
     searchRecipesByCurrentUser,
+    searchRecipesSharedWithCurrentUser,
+    listCheckedCollaborators,
+    addCheckedCollaborator,
+    removeCheckedCollaborator,
     getCheckedRecipeDetail,
     getCheckedRecipeCommits,
     getCheckedRecipeCommit,
@@ -34,6 +38,11 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.get('/mine', requireAuth, asyncHandler(async (req, res) => {
     const result = await searchRecipesByCurrentUser(req.account.user_id);
+    res.status(200).json(result);
+}));
+
+router.get('/shared', requireAuth, asyncHandler(async (req, res) => {
+    const result = await searchRecipesSharedWithCurrentUser(req.account.user_id);
     res.status(200).json(result);
 }));
 
@@ -86,6 +95,24 @@ router.post('/:id/star', validateParams(recipeParamsSchema), requireAuth, asyncH
 router.delete('/:id/star', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
     const { id } = req.params;
     const result = await setCheckedRecipeStar(req.account.user_id, id, false);
+    res.status(200).json(result);
+}));
+
+router.get('/:id/collaborators', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const result = await listCheckedCollaborators(id, req.account?.user_id);
+    res.status(200).json(result);
+}));
+
+router.post('/:id/collaborators', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const result = await addCheckedCollaborator(req.account.user_id, id, req.body);
+    res.status(201).json(result);
+}));
+
+router.delete('/:id/collaborators/:userId', validateParams(collaboratorParamsSchema), requireAuth, asyncHandler(async (req, res) => {
+    const { id, userId } = req.params;
+    const result = await removeCheckedCollaborator(req.account.user_id, id, userId);
     res.status(200).json(result);
 }));
 

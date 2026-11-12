@@ -3,6 +3,11 @@ const { httpError } = require('../utils/httpError');
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 
+// 共同編集者の user_id をカンマ区切りで返す（いなければ NULL）。権限判定は service 層が行う
+function collaboratorIdsColumn(recipeAlias) {
+    return `(SELECT GROUP_CONCAT(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id)`;
+}
+
 const RECIPE_SELECT = `
     SELECT r.recipe_id,
            r.title,
@@ -10,6 +15,7 @@ const RECIPE_SELECT = `
            r.default_branch,
            r.thumbnail,
            (SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id) AS stars_count,
+           ${collaboratorIdsColumn('r')} AS collaborator_ids,
            r.recipe_status,
            r.parent_recipe_id,
            r.fork_type,
@@ -224,6 +230,49 @@ async function listRecipesByOwnerId(ownerId) {
     return rows;
 }
 
+async function listRecipesSharedWithUserId(userId) {
+    const [rows] = await pool.query(
+        `${RECIPE_SELECT}
+         JOIN recipe_collaborators rc ON rc.recipe_id = r.recipe_id AND rc.user_id = ?
+         ORDER BY r.updated_at DESC`,
+        [userId]
+    );
+    return rows;
+}
+
+async function listCollaborators(recipeId) {
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, c.created_at
+         FROM recipe_collaborators c
+         JOIN accounts a ON a.user_id = c.user_id
+         WHERE c.recipe_id = ?
+         ORDER BY c.created_at, a.user_id`,
+        [recipeId]
+    );
+    return rows;
+}
+
+async function addCollaborator(recipeId, userId, actorId, commitMessage) {
+    await pool.execute(
+        'INSERT INTO recipe_collaborators (recipe_id, user_id) VALUES (?, ?)',
+        [recipeId, userId]
+    );
+    const commit = await commitDolt(commitMessage, actorId);
+    return { commit };
+}
+
+async function removeCollaborator(recipeId, userId, actorId, commitMessage) {
+    const [result] = await pool.execute(
+        'DELETE FROM recipe_collaborators WHERE recipe_id = ? AND user_id = ?',
+        [recipeId, userId]
+    );
+    if (result.affectedRows === 0) {
+        return { removed: false, commit: null };
+    }
+    const commit = await commitDolt(commitMessage, actorId);
+    return { removed: true, commit };
+}
+
 async function listCommitsByRecipeId(recipeId, limit = 100) {
     const [rows] = await pool.query(COMMIT_LIST_SELECT, [...recipeCommitParams(recipeId), limit]);
     return rows;
@@ -343,6 +392,7 @@ async function deleteRecipeById(recipeId, userId, commitMessage) {
         await connection.execute('DELETE FROM recipe_steps WHERE recipe_id = ?', [recipeId]);
         await connection.execute('DELETE FROM recipe_issues WHERE recipe_id = ?', [recipeId]);
         await connection.execute('DELETE FROM recipe_stars WHERE recipe_id = ?', [recipeId]);
+        await connection.execute('DELETE FROM recipe_collaborators WHERE recipe_id = ?', [recipeId]);
         await connection.execute(
             'DELETE FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?',
             [recipeId, recipeId]
@@ -394,9 +444,11 @@ const PULL_REQUEST_SELECT = `
            s.title AS source_title,
            s.owner_id AS source_owner_id,
            s.recipe_status AS source_recipe_status,
+           ${collaboratorIdsColumn('s')} AS source_collaborator_ids,
            t.title AS target_title,
            t.owner_id AS target_owner_id,
-           t.recipe_status AS target_recipe_status
+           t.recipe_status AS target_recipe_status,
+           ${collaboratorIdsColumn('t')} AS target_collaborator_ids
     FROM recipe_pull_requests p
     JOIN accounts a ON a.user_id = p.user_id
     JOIN recipes s ON s.recipe_id = p.source_recipe_id
@@ -542,6 +594,10 @@ module.exports = {
     getCommitByRecipeId,
     listRecentRecipes,
     listRecipesByOwnerId,
+    listRecipesSharedWithUserId,
+    listCollaborators,
+    addCollaborator,
+    removeCollaborator,
     getRecipeById,
     getRecipeRowById,
     getRecipeSnapshot,

@@ -123,6 +123,10 @@ const issueSchema = type({
     commit_message: optionalText(255)
 });
 
+const collaboratorSchema = type({
+    username: requiredText(255)
+});
+
 const commitMessageSchema = type({
     commit_message: optionalText(255)
 });
@@ -140,13 +144,19 @@ const commitParamsSchema = recipeParamsSchema.merge({
     commitId: commitHash()
 });
 
+const collaboratorParamsSchema = recipeParamsSchema.merge({
+    userId: requiredId()
+});
+
 module.exports = {
     recipeSchema,
     forkTypeSchema,
     pullRequestSchema,
     issueSchema,
+    collaboratorSchema,
     commitMessageSchema,
     mergeSchema,
     recipeParamsSchema,
-    commitParamsSchema
+    commitParamsSchema,
+    collaboratorParamsSchema
 };
