@@ -102,7 +102,6 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
     await t.test('merging keeps both sides and leaves no branch behind', async () => {
         const result = await recipeDb.mergePullRequest(await recipeDb.getPullRequest(pr.id), 1, 'merge #1');
         assert.equal(result.status, 'merged');
-        assert.equal(result.finished, true);
 
         const merged = await recipeDb.getRecipeDetail(parentId);
         assert.equal(merged.title, '肉じゃが');
@@ -159,6 +158,23 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.deepEqual(branches.map((row) => row.name), ['main']);
     });
 
+    await t.test('a proposal closed during the merge leaves the recipe untouched', async () => {
+        const { recipeId: target } = await recipeDb.createRecipe(1, { visibility: 'public', ...original, title: 'D' }, 'create D');
+        const { recipeId: source } = await recipeDb.forkRecipe(2, target, { title: null, visibility: 'public' }, 'fork D');
+        const forkNow = await recipeDb.getRecipeDetail(source);
+        await recipeDb.updateRecipe(source, 2, { ...forkNow, description: '甘さ控えめ' }, 'arranger edits description');
+        const proposal = await recipeDb.createPullRequest(source, target, 2, { title: '説明', content: null });
+        const snapshot = await recipeDb.getPullRequest(proposal.id);
+        await recipeDb.closePullRequest(proposal.id);
+
+        const before = await recipeContentDb.headCommit();
+        await assert.rejects(recipeDb.mergePullRequest(snapshot, 1, 'merge closed'), { status: 409 });
+        assert.equal(await recipeContentDb.headCommit(), before);
+        assert.equal((await recipeDb.getRecipeDetail(target)).description, '定番');
+        const [branches] = await admin.query('SELECT name FROM dolt_branches');
+        assert.deepEqual(branches.map((row) => row.name), ['main']);
+    });
+
     await t.test('concurrent writes produce separate commits', async () => {
         const [a, b] = await Promise.all([
             recipeDb.createRecipe(1, { visibility: 'public', ...original, title: 'A' }, 'create A'),
@@ -166,5 +182,14 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         ]);
         assert.deepEqual((await recipeContentDb.listCommits(a.recipeId)).map((row) => row.message), ['create A']);
         assert.deepEqual((await recipeContentDb.listCommits(b.recipeId)).map((row) => row.message), ['create B']);
+    });
+
+    await t.test('forks of a deleted recipe become originals', async () => {
+        const { recipeId: base } = await recipeDb.createRecipe(1, { visibility: 'public', ...original, title: 'C' }, 'create C');
+        const { recipeId: child } = await recipeDb.forkRecipe(2, base, { title: null, visibility: 'public' }, 'fork C');
+        await recipeDb.deleteRecipe(base, 1, 'delete C');
+        const row = await recipeDb.getRecipeRow(child);
+        assert.equal(row.parent_recipe_id, null);
+        assert.equal(row.base_commit, null);
     });
 });

@@ -225,7 +225,7 @@ async function listFeed(userId) {
 
 async function listRecipesOfUser(username, viewerId = null) {
     const account = await accountDb.getAccountByUsername(username);
-    if (!account) {
+    if (!account || !account.is_active) {
         throw httpError(404, 'ユーザーが見つかりません');
     }
     return toRecipeList(await recipeDb.listRecipesByOwner(account.user_id, viewerId), viewerId);
@@ -408,7 +408,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
     const changes = await recipeContentDb.readForkChanges(
         pool, source.recipe_id, source.base_commit
     );
-    if (!recipeContentDb.hasChanges(changes)) {
+    if (!source.base_commit || !recipeContentDb.hasChanges(changes)) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
 
@@ -492,9 +492,6 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
         const error = httpError(409, '提案とあなたの変更が同じ箇所でぶつかっています。レシピを編集して調整してください');
         error.details = { conflicts: result.conflicts };
         throw error;
-    }
-    if (!result.finished) {
-        throw httpError(409, 'このプルリクエストは既に対応済みです');
     }
 
     return { ok: true, commit: result.commit, data: toPullRequest(await recipeDb.getPullRequest(prId), userId) };

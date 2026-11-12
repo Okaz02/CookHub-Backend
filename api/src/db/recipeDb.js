@@ -1,4 +1,5 @@
 const { pool } = require('./pool');
+const { httpError } = require('../utils/httpError');
 const { withTransaction, withVersionedTransaction } = require('./transaction');
 const content = require('./recipeContentDb');
 
@@ -145,8 +146,12 @@ async function forkRecipe(ownerId, parentRecipeId, { title, visibility }, messag
             await connection.query('UPDATE recipe_contents SET title = ? WHERE recipe_id = ?', [title, result.insertId]);
         }
         return result.insertId;
+    }, async (connection, forkId, forkCommit) => {
+        await connection.query(
+            'UPDATE recipes SET base_commit = ? WHERE recipe_id = ?',
+            [forkCommit ?? await content.headCommit(connection), forkId]
+        );
     });
-    await pool.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit ?? await content.headCommit(), recipeId]);
     return { recipeId, commit };
 }
 
@@ -172,6 +177,10 @@ async function deleteRecipe(recipeId, actorId, message) {
             [recipeId, recipeId]
         );
         await connection.query('DELETE FROM recipes WHERE recipe_id = ?', [recipeId]);
+        await connection.query(
+            'UPDATE recipes SET parent_recipe_id = NULL, base_commit = NULL WHERE parent_recipe_id = ?',
+            [recipeId]
+        );
     });
     return { commit };
 }
@@ -279,8 +288,7 @@ async function finishPullRequest(executor, prId, status, mergedCommit = null) {
 }
 
 async function mergePullRequest(pullRequest, mergerId, message) {
-    let finished = false;
-    const result = await content.mergeFork({
+    return content.mergeFork({
         label: `pr-${pullRequest.id}`,
         forkRecipeId: pullRequest.source_recipe_id,
         parentRecipeId: pullRequest.target_recipe_id,
@@ -288,13 +296,17 @@ async function mergePullRequest(pullRequest, mergerId, message) {
         proposerId: pullRequest.user_id,
         mergerId,
         message,
-        onMerged: async (connection, commit) => {
-            finished = await finishPullRequest(connection, pullRequest.id, 'merged', commit);
+        beforeCommit: async (connection) => {
+            if (!await finishPullRequest(connection, pullRequest.id, 'merged')) {
+                throw httpError(409, 'このプルリクエストは既に対応済みです');
+            }
+        },
+        afterCommit: async (connection, commit) => {
+            await connection.query('UPDATE recipe_pull_requests SET merged_commit_hash = ? WHERE id = ?', [commit, pullRequest.id]);
             await connection.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit, pullRequest.source_recipe_id]);
             await connection.query('UPDATE recipes SET updated_at = NOW() WHERE recipe_id = ?', [pullRequest.target_recipe_id]);
         }
     });
-    return { ...result, finished };
 }
 
 async function closePullRequest(prId) {

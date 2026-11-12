@@ -17,11 +17,12 @@ if (config.trustProxy !== null) {
 }
 app.disable('x-powered-by');
 app.use(cors(config.corsOrigins ? { origin: config.corsOrigins, credentials: true } : undefined));
+// Uploads read the raw body, so they must be routed before the JSON parser.
+app.use('/api/uploads', uploadRoutes);
 app.use(express.json({ limit: '200kb' }));
 
 app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
-app.use('/api/uploads', uploadRoutes);
 app.use('/api/users', userRoutes);
 
 // .assert() wraps ArkErrors in a TraversalError.

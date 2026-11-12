@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { pool, createDedicatedConnection, databaseName } = require('./pool');
-const { commitAuthor, commitAs, firstRow } = require('../clients/doltClient');
+const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
 
 const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
 // A fork's title names the fork, so it is never proposed back to the parent.
@@ -203,7 +203,7 @@ async function listCommits(recipeId, limit = 100) {
         `SELECT commit_hash, message, committer, date
          FROM dolt_log
          WHERE commit_hash IN (${COMMIT_HASHES})
-         ORDER BY date DESC
+         ORDER BY commit_order DESC
          LIMIT ?`,
         [...commitHashParams(recipeId), limit]
     );
@@ -306,10 +306,16 @@ async function readConflicts(connection) {
  * Merges a fork into its parent with DOLT_MERGE. The fork's changes since baseCommit are
  * replayed onto the parent's rows on a short-lived branch rooted at baseCommit, so Dolt
  * performs the three-way merge against the parent's own edits. The branch is always deleted.
+ * The merge is committed only if beforeCommit succeeds; otherwise it is discarded.
  *
  * @returns {Promise<{status: 'empty'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
-async function mergeFork({ label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, message, onMerged }) {
+async function mergeFork({
+    label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, message, beforeCommit, afterCommit
+}) {
+    if (!isAutoCommitEnabled()) {
+        throw Object.assign(new Error('Merging requires DOLT_AUTO_COMMIT'), { status: 503 });
+    }
     const connection = await createDedicatedConnection();
     const branch = `merge-${label}-${crypto.randomBytes(4).toString('hex')}`;
     let branchCreated = false;
@@ -332,21 +338,20 @@ async function mergeFork({ label, forkRecipeId, parentRecipeId, baseCommit, prop
         await connection.commit();
         await connection.query(`USE \`${databaseName}\``);
 
+        // --no-commit keeps the merge inside this transaction so ROLLBACK can still discard it.
         await connection.query('SET autocommit = 0');
-        const [mergeResult] = await connection.query(
-            "CALL DOLT_MERGE(?, '--no-ff', '--author', ?, '-m', ?)",
-            [branch, mergerAuthor, message]
-        );
-        const merge = firstRow(mergeResult);
-        if (Number(merge.conflicts) > 0) {
+        const [mergeResult] = await connection.query("CALL DOLT_MERGE(?, '--no-ff', '--no-commit')", [branch]);
+        if (Number(firstRow(mergeResult).conflicts) > 0) {
             const conflicts = await readConflicts(connection);
             await connection.query('ROLLBACK');
             return { status: 'conflict', conflicts };
         }
 
-        await onMerged(connection, merge.hash);
+        await beforeCommit(connection);
+        const commit = await commitAs(connection, message, mergerAuthor);
+        await afterCommit(connection, commit);
         await connection.query('COMMIT');
-        return { status: 'merged', commit: merge.hash };
+        return { status: 'merged', commit };
     } catch (error) {
         await connection.query('ROLLBACK').catch(() => {});
         throw error;

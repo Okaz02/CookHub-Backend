@@ -87,7 +87,7 @@ mockModule('db/recipeDb.js', {
     createPullRequest: async () => pullRequest,
     mergePullRequest: async (pr) => {
         state.merges.push({ source: pr.source_recipe_id, target: pr.target_recipe_id });
-        return state.nextMerge ?? { status: 'merged', commit: 'h', finished: true };
+        return state.nextMerge ?? { status: 'merged', commit: 'h' };
     },
     listCollaborators: async (recipeId) => [...collaborators]
         .filter((key) => key.startsWith(`${recipeId}:`))

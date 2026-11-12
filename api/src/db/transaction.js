@@ -16,10 +16,13 @@ async function withTransaction(work) {
     }
 }
 
-async function withVersionedTransaction(userId, message, work) {
+async function withVersionedTransaction(userId, message, work, afterCommit = null) {
     return withTransaction(async (connection) => {
         const result = await work(connection);
         const commit = await commitInTransaction(connection, message, userId);
+        if (afterCommit) {
+            await afterCommit(connection, result, commit);
+        }
         return { result, commit };
     });
 }
