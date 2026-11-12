@@ -22,7 +22,7 @@ const RECIPE_SELECT = `
            a.username,
            a.avatar_url,
            (SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id) AS stars_count,
-           (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS versions_count,
+           (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS changes_count,
            (SELECT COUNT(*) FROM recipes ch WHERE ch.parent_recipe_id = r.recipe_id AND ch.visibility = 'public') AS arrangements_count,
            (SELECT ev.message FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id ORDER BY ev.id DESC LIMIT 1) AS last_change,
            ${collaboratorIdsColumn('r')} AS collaborator_ids
@@ -103,7 +103,8 @@ async function searchRecipes({ q, heat, tools }, viewerId, limit) {
 
 const RECENT_ACTIVITY = `(
     (SELECT COUNT(*) FROM recipe_events ae WHERE ae.recipe_id = r.recipe_id AND ae.created_at > NOW() - INTERVAL ? DAY)
-    + (SELECT COUNT(*) FROM recipes ac WHERE ac.parent_recipe_id = r.recipe_id AND ac.created_at > NOW() - INTERVAL ? DAY))`;
+    + (SELECT COUNT(*) FROM recipes ac WHERE ac.parent_recipe_id = r.recipe_id AND ac.visibility = 'public'
+       AND ac.created_at > NOW() - INTERVAL ? DAY))`;
 
 async function listActiveRecipes(days, limit) {
     const [rows] = await pool.query(

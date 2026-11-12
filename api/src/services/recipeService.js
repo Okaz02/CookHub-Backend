@@ -63,7 +63,7 @@ function toRecipe(row, viewerId = null) {
         is_fork: row.parent_recipe_id != null,
         parent_recipe_id: row.parent_recipe_id ?? null,
         stars_count: Number(row.stars_count),
-        versions_count: Number(row.versions_count ?? 0),
+        changes_count: Number(row.changes_count ?? 0),
         arrangements_count: Number(row.arrangements_count ?? 0),
         last_change: row.last_change ?? null,
         created_at: row.created_at,

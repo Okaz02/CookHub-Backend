@@ -137,7 +137,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipe_stars` | いいね。`stars_count` はここから数える |
 | `recipe_pull_requests` | 提案（`source_recipe_id` → `target_recipe_id`） |
 | `recipe_issues` | レシピへの Issue |
-| `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `commit_hash`）。フォローのフィード・`versions_count` / `last_change`・「活発なレシピ」の集計に使う |
+| `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
 
 `recipes.base_commit` は、フォークが最後に元レシピと一致していたコミット（フォークした時点、
 または最後に提案が取り込まれた時点）。提案の差分はここを起点に計算する。
@@ -502,7 +502,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
   "is_fork": false,
   "parent_recipe_id": null,
   "stars_count": 0,
-  "versions_count": 3,
+  "changes_count": 3,
   "arrangements_count": 1,
   "last_change": "レシピを更新: 肉じゃが",
   "created_at": "2026-09-13T06:33:10.000Z",
@@ -511,7 +511,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 ```
 
 計算した値は `is_fork`（`parent_recipe_id` があるか）、`stars_count`（`recipe_stars` の行数）、
-`versions_count`（`recipe_events` の行数）、`arrangements_count`（このレシピを直接フォークした公開レシピの数）、
+`changes_count`（`recipe_events` の行数）、`arrangements_count`（このレシピを直接フォークした公開レシピの数）、
 `last_change`（直近の `recipe_events` の `message`。無ければ `null`）。
 `permissions` は閲覧者から見た権限で、`admin`（オーナーか。削除・公開範囲の変更・メンバー管理ができる）、
 `push`（メンバー＝オーナーか共同編集者か。書き換えてよいか）、`pull`（公開レシピか、メンバー。

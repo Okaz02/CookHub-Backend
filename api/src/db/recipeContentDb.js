@@ -67,7 +67,9 @@ async function listToolsByRecipeIds(recipeIds) {
         'SELECT recipe_id, kind, name FROM recipe_tools WHERE recipe_id IN (?) ORDER BY name',
         [recipeIds]
     );
-    return new Map(recipeIds.map((id) => [id, splitTools(rows.filter((row) => row.recipe_id === id))]));
+    const rowsById = new Map(recipeIds.map((id) => [id, []]));
+    rows.forEach((row) => rowsById.get(row.recipe_id).push(row));
+    return new Map(recipeIds.map((id) => [id, splitTools(rowsById.get(id))]));
 }
 
 function assignLineIds(rows) {

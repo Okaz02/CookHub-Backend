@@ -196,7 +196,7 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
 
     await t.test('events feed the activity counts, the follow feed and the active ranking', async () => {
         const row = await recipeDb.getRecipeRow(parentId);
-        assert.ok(Number(row.versions_count) >= 4);
+        assert.ok(Number(row.changes_count) >= 4);
         assert.equal(Number(row.arrangements_count), 1);
         assert.ok(row.last_change);
 
