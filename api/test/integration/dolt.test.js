@@ -1,0 +1,170 @@
+// Runs against a real Dolt server: DOLT_INTEGRATION=1 DOLT_HOST=... DOLT_PORT=... DOLT_USER=... DOLT_PASSWORD=...
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const mysql = require('mysql2/promise');
+
+const enabled = process.env.DOLT_INTEGRATION === '1';
+const database = `cookhub_test_${Date.now()}`;
+
+async function createDatabase() {
+    const connection = await mysql.createConnection({
+        host: process.env.DOLT_HOST,
+        port: process.env.DOLT_PORT,
+        user: process.env.DOLT_USER,
+        password: process.env.DOLT_PASSWORD,
+        multipleStatements: true
+    });
+    await connection.query(`CREATE DATABASE ${database}`);
+    const sqlDir = path.join(__dirname, '..', '..', 'src', 'db', 'sql');
+    for (const file of fs.readdirSync(sqlDir).sort()) {
+        const sql = fs.readFileSync(path.join(sqlDir, file), 'utf8').replaceAll('USE cookhub;', `USE ${database};`);
+        await connection.query(sql);
+    }
+    await connection.query(`USE ${database}`);
+    await connection.query(
+        "INSERT INTO accounts (user_id, username, email) VALUES (1, 'owner', 'o@x'), (2, 'arranger', 'a@x'), (3, 'viewer', 'v@x')"
+    );
+    return connection;
+}
+
+test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, async (t) => {
+    const admin = await createDatabase();
+    process.env.DOLT_DATABASE = database;
+    const recipeDb = require('../../src/db/recipeDb');
+    const recipeContentDb = require('../../src/db/recipeContentDb');
+    const { pool } = require('../../src/db/pool');
+
+    t.after(async () => {
+        await pool.end();
+        await admin.query(`DROP DATABASE ${database}`);
+        await admin.end();
+    });
+
+    const original = {
+        title: '肉じゃが',
+        description: '定番',
+        thumbnail: null,
+        servings: 2,
+        tools: ['鍋'],
+        ingredients: [
+            { id: null, name: 'じゃがいも', amount: 3, unit: '個' },
+            { id: null, name: '砂糖', amount: 20, unit: 'g' }
+        ],
+        steps: [{ id: null, body: '切る', image_url: null }, { id: null, body: '煮る', image_url: null }]
+    };
+
+    const { recipeId: parentId } = await recipeDb.createRecipe(1, { visibility: 'public', ...original }, 'create');
+    const parent = await recipeDb.getRecipeDetail(parentId);
+
+    await t.test('ignored tables never reach a commit', async () => {
+        const [tables] = await admin.query("SHOW TABLES AS OF 'HEAD'");
+        const names = tables.map((row) => Object.values(row)[0]).sort();
+        assert.deepEqual(names, ['recipe_contents', 'recipe_ingredients', 'recipe_steps', 'recipe_tools']);
+    });
+
+    const { recipeId: forkId } = await recipeDb.forkRecipe(2, parentId, { title: '甘さ控えめ肉じゃが', visibility: 'public' }, 'fork');
+
+    await t.test('a fork shares line ids with its parent', async () => {
+        const fork = await recipeDb.getRecipeDetail(forkId);
+        assert.deepEqual(fork.ingredients.map((row) => row.id), parent.ingredients.map((row) => row.id));
+        assert.ok(fork.base_commit);
+    });
+
+    await t.test('history only lists commits that touched the recipe', async () => {
+        const commits = await recipeContentDb.listCommits(parentId);
+        assert.deepEqual(commits.map((row) => row.message), ['create']);
+    });
+
+    const [potato, sugar] = parent.ingredients;
+    await recipeDb.updateRecipe(parentId, 1, {
+        ...parent,
+        steps: [{ ...parent.steps[0], body: '皮をむいて切る' }, parent.steps[1]]
+    }, 'owner edits a step');
+
+    const fork = await recipeDb.getRecipeDetail(forkId);
+    await recipeDb.updateRecipe(forkId, 2, {
+        ...fork,
+        ingredients: [potato, { ...sugar, amount: 10 }, { id: null, name: 'みりん', amount: 1, unit: '大さじ' }]
+    }, 'arranger halves sugar');
+
+    await t.test('fork changes are computed by Dolt and exclude the title', async () => {
+        const source = await recipeDb.getRecipeRow(forkId);
+        const changes = await recipeContentDb.readForkChanges(pool, forkId, source.base_commit);
+        assert.equal(changes.info.length, 0);
+        assert.deepEqual(changes.ingredients.map((row) => row.diff_type).sort(), ['added', 'modified']);
+        assert.equal(changes.steps.length, 0);
+    });
+
+    const pr = await recipeDb.createPullRequest(forkId, parentId, 2, { title: '砂糖を半分に', content: null });
+
+    await t.test('merging keeps both sides and leaves no branch behind', async () => {
+        const result = await recipeDb.mergePullRequest(await recipeDb.getPullRequest(pr.id), 1, 'merge #1');
+        assert.equal(result.status, 'merged');
+        assert.equal(result.finished, true);
+
+        const merged = await recipeDb.getRecipeDetail(parentId);
+        assert.equal(merged.title, '肉じゃが');
+        assert.equal(merged.steps[0].body, '皮をむいて切る');
+        assert.deepEqual(merged.ingredients.map((row) => [row.name, Number(row.amount)]), [['じゃがいも', 3], ['砂糖', 10], ['みりん', 1]]);
+
+        const [branches] = await admin.query('SELECT name FROM dolt_branches');
+        assert.deepEqual(branches.map((row) => row.name), ['main']);
+        assert.equal((await recipeDb.getPullRequest(pr.id)).status, 'merged');
+    });
+
+    await t.test('a second proposal only carries changes made after the last merge', async () => {
+        const current = await recipeDb.getRecipeDetail(parentId);
+        await recipeDb.updateRecipe(parentId, 1, {
+            ...current,
+            ingredients: current.ingredients.map((row) => (row.name === 'じゃがいも' ? { ...row, amount: 4 } : row))
+        }, 'owner adds potatoes');
+
+        const forkNow = await recipeDb.getRecipeDetail(forkId);
+        await recipeDb.updateRecipe(forkId, 2, { ...forkNow, servings: 4 }, 'arranger doubles servings');
+
+        const second = await recipeDb.createPullRequest(forkId, parentId, 2, { title: '4人分', content: null });
+        const result = await recipeDb.mergePullRequest(await recipeDb.getPullRequest(second.id), 1, 'merge #2');
+        assert.equal(result.status, 'merged');
+
+        const merged = await recipeDb.getRecipeDetail(parentId);
+        assert.equal(merged.servings, 4);
+        assert.equal(Number(merged.ingredients.find((row) => row.name === 'じゃがいも').amount), 4);
+    });
+
+    await t.test('conflicting edits are rolled back and reported', async () => {
+        const current = await recipeDb.getRecipeDetail(parentId);
+        await recipeDb.updateRecipe(parentId, 1, {
+            ...current,
+            steps: current.steps.map((row, index) => (index === 1 ? { ...row, body: '弱火で煮る' } : row))
+        }, 'owner edits step 2');
+
+        const forkNow = await recipeDb.getRecipeDetail(forkId);
+        await recipeDb.updateRecipe(forkId, 2, {
+            ...forkNow,
+            steps: forkNow.steps.map((row, index) => (index === 1 ? { ...row, body: '強火で煮る' } : row))
+        }, 'arranger edits step 2');
+
+        const third = await recipeDb.createPullRequest(forkId, parentId, 2, { title: '強火', content: null });
+        const before = await recipeContentDb.headCommit();
+        const result = await recipeDb.mergePullRequest(await recipeDb.getPullRequest(third.id), 1, 'merge #3');
+
+        assert.equal(result.status, 'conflict');
+        assert.deepEqual(result.conflicts.map((row) => row.table), ['recipe_steps']);
+        assert.equal(await recipeContentDb.headCommit(), before);
+        assert.equal((await recipeDb.getRecipeDetail(parentId)).steps[1].body, '弱火で煮る');
+        assert.equal((await recipeDb.getPullRequest(third.id)).status, 'open');
+        const [branches] = await admin.query('SELECT name FROM dolt_branches');
+        assert.deepEqual(branches.map((row) => row.name), ['main']);
+    });
+
+    await t.test('concurrent writes produce separate commits', async () => {
+        const [a, b] = await Promise.all([
+            recipeDb.createRecipe(1, { visibility: 'public', ...original, title: 'A' }, 'create A'),
+            recipeDb.createRecipe(3, { visibility: 'private', ...original, title: 'B' }, 'create B')
+        ]);
+        assert.deepEqual((await recipeContentDb.listCommits(a.recipeId)).map((row) => row.message), ['create A']);
+        assert.deepEqual((await recipeContentDb.listCommits(b.recipeId)).map((row) => row.message), ['create B']);
+    });
+});
