@@ -135,6 +135,54 @@ async function searchAccounts(query, limit) {
     return rows;
 }
 
+function toKitchen(row) {
+    const parse = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
+    return {
+        id: row.id,
+        name: row.name,
+        servings: row.servings,
+        heat_sources: parse(row.heat_sources),
+        tools: parse(row.tools)
+    };
+}
+
+async function listKitchens(userId) {
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE user_id = ? ORDER BY id', [userId]);
+    return rows.map(toKitchen);
+}
+
+async function countKitchens(userId) {
+    const [rows] = await pool.query('SELECT COUNT(*) AS count FROM account_kitchens WHERE user_id = ?', [userId]);
+    return Number(rows[0].count);
+}
+
+async function createKitchen(userId, { name, servings, heat_sources, tools }) {
+    const [result] = await pool.query(
+        'INSERT INTO account_kitchens (user_id, name, servings, heat_sources, tools) VALUES (?, ?, ?, ?, ?)',
+        [userId, name, servings, JSON.stringify(heat_sources), JSON.stringify(tools)]
+    );
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE id = ?', [result.insertId]);
+    return toKitchen(rows[0]);
+}
+
+async function updateKitchen(userId, kitchenId, { name, servings, heat_sources, tools }) {
+    const [result] = await pool.query(
+        `UPDATE account_kitchens SET name = ?, servings = ?, heat_sources = ?, tools = ?
+         WHERE id = ? AND user_id = ?`,
+        [name, servings, JSON.stringify(heat_sources), JSON.stringify(tools), kitchenId, userId]
+    );
+    if (result.affectedRows === 0) {
+        return null;
+    }
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE id = ?', [kitchenId]);
+    return toKitchen(rows[0]);
+}
+
+async function deleteKitchen(userId, kitchenId) {
+    const [result] = await pool.query('DELETE FROM account_kitchens WHERE id = ? AND user_id = ?', [kitchenId, userId]);
+    return result.affectedRows > 0;
+}
+
 async function listFollowing(userId) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url
@@ -153,6 +201,11 @@ module.exports = {
     getAccountStats,
     setFollow,
     listFollowing,
+    listKitchens,
+    countKitchens,
+    createKitchen,
+    updateKitchen,
+    deleteKitchen,
     searchAccounts,
     getAccountByUsername,
     getAccountCredentialsByUsername,

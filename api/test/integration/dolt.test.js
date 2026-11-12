@@ -210,6 +210,15 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.equal(active[0].recipe_id, parentId);
     });
 
+    await t.test('kitchens are stored per user and never committed', async () => {
+        const accountDb = require('../../src/db/accountDb');
+        const kitchen = await accountDb.createKitchen(3, { name: '自宅', servings: 2, heat_sources: ['IH'], tools: ['鍋'] });
+        assert.deepEqual((await accountDb.listKitchens(3)).map((row) => row.heat_sources), [['IH']]);
+        assert.equal(await accountDb.updateKitchen(1, kitchen.id, { ...kitchen, name: '他人' }), null);
+        const [tables] = await admin.query("SHOW TABLES AS OF 'HEAD'");
+        assert.ok(!tables.map((row) => Object.values(row)[0]).includes('account_kitchens'));
+    });
+
     await t.test('concurrent writes produce separate commits', async () => {
         const [a, b] = await Promise.all([
             recipeDb.createRecipe(1, { visibility: 'public', ...original, title: 'A' }, 'create A'),

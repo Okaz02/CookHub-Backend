@@ -23,11 +23,26 @@ const profileUpdateSchema = type({
         .narrow((value, ctx) => value === null || /^https?:\/\//i.test(value) || ctx.mustBe('an http(s) URL'))
 });
 
+const setupList = (maxItems) => type('string.trim').to('1 <= string <= 100').array().atMostLength(maxItems).default(() => []);
+
+const kitchenSchema = type({
+    name: type('string.trim').to('1 <= string <= 50'),
+    servings: type('number.integer | null').to('1 <= number <= 99 | null').default(null),
+    heat_sources: setupList(10),
+    tools: setupList(30)
+});
+
+const kitchenParamsSchema = type({
+    kitchenId: type('string').pipe((value, ctx) => (/^\d+$/.test(value) ? Number(value) : ctx.error('an id'))).to('number.integer >= 1')
+});
+
 const accessTokenSchema = type(/^[0-9a-f]{40}$/);
 
 module.exports = {
     registerSchema,
     loginSchema,
     profileUpdateSchema,
+    kitchenSchema,
+    kitchenParamsSchema,
     accessTokenSchema
 };

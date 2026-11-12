@@ -42,6 +42,20 @@ CREATE TABLE account_follows (
     KEY idx_account_follows_followee_id (followee_id)
 );
 
+-- A user's saved cooking setups ("my kitchens"), used as one-tap search filters.
+CREATE TABLE account_kitchens (
+    id           INT          NOT NULL AUTO_INCREMENT,
+    user_id      INT          NOT NULL,
+    name         VARCHAR(50)  NOT NULL,
+    servings     INT          NULL,
+    heat_sources JSON         NOT NULL,
+    tools        JSON         NOT NULL,
+    created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_account_kitchens_user_id (user_id)
+);
+
 CREATE TABLE rate_limit_hits (
     bucket_key   CHAR(64) NOT NULL,
     window_start BIGINT   NOT NULL,

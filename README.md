@@ -98,7 +98,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 
 ```
 00_reset_tables.sql           既存テーブルを落とす
-01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / rate_limit_hits
+01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / account_kitchens / rate_limit_hits
 02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_issues
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
 98_init_dolt_ignore.sql       履歴対象外のテーブルを dolt_ignore に登録する
@@ -131,6 +131,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `account_credentials` | パスワードの bcrypt ハッシュ |
 | `auth_tokens` | アクセストークンの SHA-256 ハッシュと有効期限 |
 | `account_follows` | フォロー関係（`follower_id` と `followee_id` の組） |
+| `account_kitchens` | ユーザーが登録した「マイキッチン」（名前・人数・熱源・調理器具）。検索の絞り込みに使う |
 | `rate_limit_hits` | 回数制限の記録 |
 | `recipes` | レシピの登録簿（`owner_id` / `parent_recipe_id` / `visibility` / `base_commit`） |
 | `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
@@ -300,6 +301,10 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
 | PATCH | `/api/users/me` | 必須 | 必須 `avatar_url` | アイコン画像の変更 |
 | GET | `/api/users?q=&limit=` | 不要 | なし | ユーザー名で検索 |
+| GET | `/api/users/me/kitchens` | 必須 | なし | 自分のマイキッチン一覧 |
+| POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録（5つまで） |
+| PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |
+| DELETE | `/api/users/me/kitchens/:kitchenId` | 必須 | なし | マイキッチンを削除 |
 | GET | `/api/users/:username` | 任意 | なし | プロフィールと集計値 |
 | GET | `/api/users/:username/recipes` | 任意 | なし | そのユーザーのレシピ一覧 |
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
@@ -384,6 +389,26 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 
 - `200`: `{ "ok": true, "data": <アカウント情報> }`
 - `400`: `avatar_url` が無い / URLでない
+
+### /api/users/me/kitchens
+
+「マイキッチン」は自分の調理環境を登録しておくカード。フロントはカードを押すと
+`heat`（熱源のどれかで作れる）と `tools`（持っている器具だけで作れる）を付けて `/api/recipes/search` を呼ぶ。
+Dolt にはコミットしない（`dolt_ignore`）。
+
+ボディ（POST / PUT 共通）:
+
+```json
+{ "name": "自宅", "servings": 2, "heat_sources": ["IH"], "tools": ["フライパン", "鍋"] }
+```
+
+`name` は1〜50文字、`servings` は 1〜99 か `null`、`heat_sources` は10件まで、`tools` は30件まで（省略時は空）。
+
+- `GET 200`: `{ "ok": true, "data": [{ "id": 1, "name": "自宅", "servings": 2, "heat_sources": ["IH"], "tools": ["鍋"] }] }`
+- `POST 201` / `PUT 200`: `{ "ok": true, "data": <キッチン> }`
+- `DELETE 200`: `{ "ok": true, "data": { "id": 1 } }`
+- `404`: 自分のキッチンではない / 存在しない
+- `409`: 既に5つ登録している（POST）
 
 ### GET /api/users
 

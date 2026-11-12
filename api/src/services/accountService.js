@@ -12,9 +12,14 @@ const {
     updateAvatar,
     getAccountStats,
     setFollow,
-    searchAccounts
+    searchAccounts,
+    listKitchens,
+    countKitchens,
+    createKitchen,
+    updateKitchen,
+    deleteKitchen
 } = require('../db/accountDb');
-const { registerSchema, loginSchema, profileUpdateSchema } = require('../schemas/accountSchemas');
+const { registerSchema, loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
 const { userSearchSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const config = require('../config');
@@ -120,12 +125,45 @@ async function followAccount(userId, username, following) {
     return { ok: true, data: { following } };
 }
 
+const MAX_KITCHENS = 5;
+
+async function listMyKitchens(userId) {
+    return { ok: true, data: await listKitchens(userId) };
+}
+
+async function addKitchen(userId, payload) {
+    const kitchen = kitchenSchema.assert(payload ?? {});
+    if (await countKitchens(userId) >= MAX_KITCHENS) {
+        throw httpError(409, `キッチンは${MAX_KITCHENS}つまで登録できます`);
+    }
+    return { ok: true, data: await createKitchen(userId, kitchen) };
+}
+
+async function editKitchen(userId, kitchenId, payload) {
+    const updated = await updateKitchen(userId, kitchenId, kitchenSchema.assert(payload ?? {}));
+    if (!updated) {
+        throw httpError(404, 'キッチンが見つかりません');
+    }
+    return { ok: true, data: updated };
+}
+
+async function removeKitchen(userId, kitchenId) {
+    if (!await deleteKitchen(userId, kitchenId)) {
+        throw httpError(404, 'キッチンが見つかりません');
+    }
+    return { ok: true, data: { id: kitchenId } };
+}
+
 async function searchUsers(query) {
     const { q, limit } = userSearchSchema.assert(query ?? {});
     return { ok: true, data: await searchAccounts(q, limit) };
 }
 
 module.exports = {
+    listMyKitchens,
+    addKitchen,
+    editKitchen,
+    removeKitchen,
     searchUsers,
     getProfile,
     updateProfile,
