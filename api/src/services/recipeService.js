@@ -169,7 +169,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
 
     const { recipeId: forkId, commit } = await recipeDb.forkRecipe(
         userId, parent.recipe_id, { title: input.title, visibility },
-        `アレンジ: ${parent.username}さんの「${parent.title}」から`
+        `元のレシピ: 「${parent.title}」（${parent.username}さん）`
     );
     return { ok: true, commit, data: await getRecipeDetail(forkId, userId) };
 }
