@@ -18,6 +18,10 @@ function rateLimit({ name, windowMs, max, keys }) {
     }
 
     return async (req, res, next) => {
+        if (process.env.RATE_LIMIT_DISABLED === 'true') {
+            next();
+            return;
+        }
         try {
             const now = Date.now();
             const windowStart = Math.floor(now / windowMs) * windowMs;

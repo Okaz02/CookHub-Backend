@@ -41,6 +41,19 @@ test('キーはハッシュ化して保存し、null のキーは数えない', 
     assert.equal(keys[0].expiresAt - keys[0].windowStart, 60000);
 });
 
+test('RATE_LIMIT_DISABLED=true なら数えずに通す', async () => {
+    keys.length = 0;
+    const limit = rateLimit({ name: 'd', windowMs: 60000, max: 1, keys: (req) => [req.ip] });
+    process.env.RATE_LIMIT_DISABLED = 'true';
+    try {
+        assert.equal((await run(limit, { ip: '3.3.3.3' })).error, undefined);
+        assert.equal((await run(limit, { ip: '3.3.3.3' })).error, undefined);
+        assert.equal(keys.length, 0);
+    } finally {
+        delete process.env.RATE_LIMIT_DISABLED;
+    }
+});
+
 test('記録の保存に失敗したら次のエラー処理に渡す', async () => {
     const failing = rateLimit({ name: 'f', windowMs: 60000, max: 5, keys: () => [null] });
     const original = Promise.all;
