@@ -16,10 +16,12 @@ CREATE TABLE recipes (
     KEY idx_recipes_updated_at (updated_at)
 );
 
+-- viewer only matters while the recipe is private; editors can also edit.
 CREATE TABLE recipe_collaborators (
-    recipe_id  INT       NOT NULL,
-    user_id    INT       NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    recipe_id  INT                        NOT NULL,
+    user_id    INT                        NOT NULL,
+    role       ENUM('editor', 'viewer')   NOT NULL DEFAULT 'editor',
+    created_at TIMESTAMP                  NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (recipe_id, user_id),
     KEY idx_recipe_collaborators_user_id (user_id)
 );

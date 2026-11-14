@@ -11,6 +11,7 @@ const {
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,
+    collaboratorRoleSchema,
     commitMessageSchema,
     mergeSchema
 } = require('../schemas/recipeSchemas');
@@ -38,13 +39,25 @@ function canView(ownerId, collaboratorIds, visibility, viewerId) {
 }
 
 // push = edit, pull = view, admin = delete / change visibility / manage members.
+// Viewers are members who can only pull.
 function toPermissions(row, viewerId) {
     const member = isMember(row.user_id, row.collaborator_ids, viewerId);
     return {
         admin: viewerId != null && row.user_id === viewerId,
-        push: member,
+        push: isMember(row.user_id, row.editor_ids, viewerId),
         pull: member || row.visibility === 'public'
     };
+}
+
+async function requireMember(recipeId, viewerId, action) {
+    const row = await recipeDb.getRecipeRow(recipeId);
+    if (!row) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+    if (!isMember(row.user_id, row.collaborator_ids, viewerId)) {
+        throw httpError(403, `このレシピを${action}する権限がありません`);
+    }
+    return row;
 }
 
 function toOwner(row) {
@@ -280,19 +293,25 @@ async function listSharedRecipes(userId) {
 }
 
 function toCollaborator(row) {
-    return { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null, created_at: row.created_at };
+    return {
+        user_id: row.user_id,
+        username: row.username,
+        avatar_url: row.avatar_url ?? null,
+        role: row.role,
+        created_at: row.created_at
+    };
 }
 
 // Members are listed only to members, even for public recipes.
 async function listCheckedCollaborators(recipeId, viewerId = null) {
-    const recipe = await requireEditable(recipeId, viewerId, 'メンバーを閲覧');
+    const recipe = await requireMember(recipeId, viewerId, 'メンバーを閲覧');
     const rows = await recipeDb.listCollaborators(recipeId);
     return { ok: true, data: { owner: toOwner(recipe), collaborators: rows.map(toCollaborator) } };
 }
 
 async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     const recipe = await requireAdmin(recipeId, userId, 'メンバーを追加');
-    const { username } = collaboratorSchema.assert(payload ?? {});
+    const { username, role } = collaboratorSchema.assert(payload ?? {});
 
     const account = await accountDb.getAccountByUsername(username);
     if (!account) {
@@ -303,19 +322,28 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     }
 
     try {
-        await recipeDb.addCollaborator(recipeId, account.user_id);
+        await recipeDb.addCollaborator(recipeId, account.user_id, role);
     } catch (error) {
         if (isDuplicateEntry(error)) {
-            throw httpError(409, `${account.username} さんは既に共同編集者です`);
+            throw httpError(409, `${account.username} さんは既にメンバーです`);
         }
         throw error;
     }
-    return { ok: true, data: toCollaborator({ ...account, created_at: new Date().toISOString() }) };
+    return { ok: true, data: toCollaborator({ ...account, role, created_at: new Date().toISOString() }) };
 }
 
-// The owner can remove anyone; collaborators can remove themselves.
+async function setCheckedCollaboratorRole(userId, recipeId, collaboratorId, payload = {}) {
+    await requireAdmin(recipeId, userId, 'メンバーを変更');
+    const { role } = collaboratorRoleSchema.assert(payload ?? {});
+    if (!await recipeDb.setCollaboratorRole(recipeId, collaboratorId, role)) {
+        throw httpError(404, 'メンバーが見つかりません');
+    }
+    return { ok: true, data: { user_id: collaboratorId, role } };
+}
+
+// The owner can remove anyone; members can remove themselves.
 async function removeCheckedCollaborator(userId, recipeId, collaboratorId) {
-    const recipe = await requireEditable(recipeId, userId, 'メンバーを変更');
+    const recipe = await requireMember(recipeId, userId, 'メンバーを変更');
     if (recipe.user_id !== userId && collaboratorId !== userId) {
         throw httpError(403, '他のメンバーを外せるのはオーナーだけです');
     }
@@ -571,6 +599,7 @@ module.exports = {
     listSharedRecipes,
     listCheckedCollaborators,
     addCheckedCollaborator,
+    setCheckedCollaboratorRole,
     removeCheckedCollaborator,
     getCheckedRecipeCommits,
     getCheckedRecipeCommit,

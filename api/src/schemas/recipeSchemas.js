@@ -126,8 +126,15 @@ const issueSchema = type({
     content: optionalText()
 });
 
+const collaboratorRole = type("'editor' | 'viewer'");
+
 const collaboratorSchema = type({
-    username: requiredText(255)
+    username: requiredText(255),
+    role: collaboratorRole.default('editor')
+});
+
+const collaboratorRoleSchema = type({
+    role: collaboratorRole
 });
 
 const commitMessageSchema = type({
@@ -161,6 +168,7 @@ module.exports = {
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,
+    collaboratorRoleSchema,
     commitMessageSchema,
     mergeSchema,
     recipeParamsSchema,

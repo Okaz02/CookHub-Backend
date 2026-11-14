@@ -46,6 +46,9 @@ router.delete('/:id/star', byId, requireAuth, respond(200, (req, userId) => serv
 
 router.get('/:id/collaborators', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedCollaborators(req.params.id, userId)));
 router.post('/:id/collaborators', byId, requireAuth, respond(201, (req, userId) => service.addCheckedCollaborator(userId, req.params.id, req.body)));
+router.patch('/:id/collaborators/:userId', byCollaborator, requireAuth, respond(200, (req, userId) => (
+    service.setCheckedCollaboratorRole(userId, req.params.id, req.params.userId, req.body)
+)));
 router.delete('/:id/collaborators/:userId', byCollaborator, requireAuth, respond(200, (req, userId) => (
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));

@@ -21,8 +21,9 @@ const recipes = {
     2: recipeRow({ recipe_id: 2, user_id: 20, username: 'c', title: '秘密の肉じゃが', visibility: 'private', parent_recipe_id: 1, base_commit: 'base' }),
     3: recipeRow({ recipe_id: 3, user_id: 30, username: 'd', title: '肉じゃが4人分', parent_recipe_id: 2, servings: 4 }),
     // The DB layer returns collaborators as a GROUP_CONCAT string.
-    4: recipeRow({ recipe_id: 4, user_id: 30, username: 'd', title: '共同の試作', visibility: 'private', collaborator_ids: '20,40' }),
-    5: recipeRow({ recipe_id: 5, user_id: 20, username: 'c', title: '公開アレンジ', parent_recipe_id: 1, base_commit: 'base' })
+    4: recipeRow({ recipe_id: 4, user_id: 30, username: 'd', title: '共同の試作', visibility: 'private', collaborator_ids: '20,40', editor_ids: '20,40' }),
+    5: recipeRow({ recipe_id: 5, user_id: 20, username: 'c', title: '公開アレンジ', parent_recipe_id: 1, base_commit: 'base' }),
+    6: recipeRow({ recipe_id: 6, user_id: 10, username: 'tanaka', title: '家族用', visibility: 'private', collaborator_ids: '20', editor_ids: null })
 };
 
 const contents = {
@@ -34,7 +35,7 @@ function detail(id) {
 }
 
 const accounts = { tanaka: { user_id: 10, username: 'tanaka' }, c: { user_id: 20, username: 'c' } };
-const collaborators = new Set(['4:20', '4:40']);
+const collaborators = new Set(['4:20', '4:40', '6:20']);
 
 const pullRequest = {
     id: 7, target_recipe_id: 1, source_recipe_id: 2, user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
@@ -48,7 +49,7 @@ const sugarChange = {
     ingredients: [{ diff_type: 'modified', from_line_id: 'l1', to_line_id: 'l1', from_amount: 10, to_amount: 5 }]
 };
 
-const state = { updates: [], merges: [], creates: [], forks: [], forkChanges: { 2: sugarChange, 5: noChanges } };
+const state = { updates: [], merges: [], creates: [], forks: [], roles: [], forkChanges: { 2: sugarChange, 5: noChanges } };
 
 mockModule('db/rateLimitDb.js', memoryRateLimitDb());
 mockModule('db/accountDb.js', {
@@ -97,6 +98,10 @@ mockModule('db/recipeDb.js', {
             throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' });
         }
         collaborators.add(`${recipeId}:${userId}`);
+    },
+    setCollaboratorRole: async (recipeId, userId, role) => {
+        state.roles.push({ recipeId, userId, role });
+        return collaborators.has(`${recipeId}:${userId}`);
     },
     removeCollaborator: async (recipeId, userId) => collaborators.delete(`${recipeId}:${userId}`)
 });
@@ -240,12 +245,34 @@ test('共同編集者を追加できるのはオーナーだけ', async () => {
     assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'nobody' } })).status, 404);
     assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'tanaka' } })).status, 400);
 
-    const added = await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c' } });
+    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c', role: 'admin' } })).status, 400);
+
+    const added = await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c', role: 'viewer' } });
     assert.equal(added.status, 201);
+    assert.equal(added.body.data.role, 'viewer');
     assert.ok(collaborators.has('1:20'));
 
     assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c' } })).status, 409);
     collaborators.delete('1:20');
+});
+
+test('見るだけのメンバーは非公開レシピとメンバーを見られるが、編集はできない', async () => {
+    const viewer = await app.call('GET', '/recipes/6', { token: OTHER_TOKEN });
+    assert.equal(viewer.status, 200);
+    assert.deepEqual(viewer.body.data.permissions, { admin: false, push: false, pull: true });
+    assert.equal((await app.call('PATCH', '/recipes/6', { token: OTHER_TOKEN, body: { description: 'x' } })).status, 403);
+    assert.equal((await app.call('GET', '/recipes/6/collaborators', { token: OTHER_TOKEN })).status, 200);
+});
+
+test('メンバーの役割を変えられるのはオーナーだけで、役割は editor か viewer', async () => {
+    const path = '/recipes/6/collaborators/20';
+    assert.equal((await app.call('PATCH', path, { token: OTHER_TOKEN, body: { role: 'editor' } })).status, 403);
+    assert.equal((await app.call('PATCH', path, { token: OWNER_TOKEN, body: { role: 'admin' } })).status, 400);
+    assert.equal((await app.call('PATCH', '/recipes/6/collaborators/99', { token: OWNER_TOKEN, body: { role: 'editor' } })).status, 404);
+
+    const changed = await app.call('PATCH', path, { token: OWNER_TOKEN, body: { role: 'editor' } });
+    assert.equal(changed.status, 200);
+    assert.deepEqual(state.roles.at(-1), { recipeId: 6, userId: 20, role: 'editor' });
 });
 
 test('共同編集者は自分で抜けられるが、他のメンバーは外せない', async () => {

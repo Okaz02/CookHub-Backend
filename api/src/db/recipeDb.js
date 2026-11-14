@@ -3,8 +3,9 @@ const { httpError } = require('../utils/httpError');
 const { withTransaction, withVersionedTransaction } = require('./transaction');
 const content = require('./recipeContentDb');
 
-function collaboratorIdsColumn(recipeAlias) {
-    return `(SELECT GROUP_CONCAT(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id)`;
+function collaboratorIdsColumn(recipeAlias, role = null) {
+    const roleFilter = role ? ` AND c.role = '${role}'` : '';
+    return `(SELECT GROUP_CONCAT(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id${roleFilter})`;
 }
 
 const RECIPE_SELECT = `
@@ -25,7 +26,8 @@ const RECIPE_SELECT = `
            (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS changes_count,
            (SELECT COUNT(*) FROM recipes ch WHERE ch.parent_recipe_id = r.recipe_id AND ch.visibility = 'public') AS arrangements_count,
            (SELECT ev.message FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id ORDER BY ev.id DESC LIMIT 1) AS last_change,
-           ${collaboratorIdsColumn('r')} AS collaborator_ids
+           ${collaboratorIdsColumn('r')} AS collaborator_ids,
+           ${collaboratorIdsColumn('r', 'editor')} AS editor_ids
     FROM recipes r
     JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
     JOIN accounts a ON a.user_id = r.owner_id`;
@@ -255,7 +257,7 @@ async function deleteRecipe(recipeId, actorId, message) {
 
 async function listCollaborators(recipeId) {
     const [rows] = await pool.query(
-        `SELECT a.user_id, a.username, a.avatar_url, c.created_at
+        `SELECT a.user_id, a.username, a.avatar_url, c.role, c.created_at
          FROM recipe_collaborators c
          JOIN accounts a ON a.user_id = c.user_id
          WHERE c.recipe_id = ?
@@ -265,8 +267,16 @@ async function listCollaborators(recipeId) {
     return rows;
 }
 
-async function addCollaborator(recipeId, userId) {
-    await pool.query('INSERT INTO recipe_collaborators (recipe_id, user_id) VALUES (?, ?)', [recipeId, userId]);
+async function addCollaborator(recipeId, userId, role) {
+    await pool.query('INSERT INTO recipe_collaborators (recipe_id, user_id, role) VALUES (?, ?, ?)', [recipeId, userId, role]);
+}
+
+async function setCollaboratorRole(recipeId, userId, role) {
+    const [result] = await pool.query(
+        'UPDATE recipe_collaborators SET role = ? WHERE recipe_id = ? AND user_id = ?',
+        [role, recipeId, userId]
+    );
+    return result.affectedRows > 0;
 }
 
 async function removeCollaborator(recipeId, userId) {
@@ -409,6 +419,7 @@ module.exports = {
     deleteRecipe,
     listCollaborators,
     addCollaborator,
+    setCollaboratorRole,
     removeCollaborator,
     isRecipeStarred,
     setRecipeStar,
