@@ -49,11 +49,17 @@ function toPermissions(row, viewerId) {
     };
 }
 
-async function requireMember(recipeId, viewerId, action) {
+// Recipes the viewer cannot see answer 404, so private recipes look the same as missing ones.
+async function requireVisibleRow(recipeId, viewerId) {
     const row = await recipeDb.getRecipeRow(recipeId);
-    if (!row) {
+    if (!row || !toPermissions(row, viewerId).pull) {
         throw httpError(404, 'レシピが見つかりません');
     }
+    return row;
+}
+
+async function requireMember(recipeId, viewerId, action) {
+    const row = await requireVisibleRow(recipeId, viewerId);
     if (!isMember(row.user_id, row.collaborator_ids, viewerId)) {
         throw httpError(403, `このレシピを${action}する権限がありません`);
     }
@@ -66,7 +72,7 @@ function toOwner(row) {
 
 function toRecipe(row, viewerId = null) {
     return {
-        id: row.recipe_id,
+        id: row.public_id,
         title: row.title,
         description: row.description,
         thumbnail: row.thumbnail,
@@ -75,7 +81,7 @@ function toRecipe(row, viewerId = null) {
         owner: toOwner(row),
         permissions: toPermissions(row, viewerId),
         is_fork: row.parent_recipe_id != null,
-        parent_recipe_id: row.parent_recipe_id ?? null,
+        parent_recipe_id: row.parent_public_id ?? null,
         stars_count: Number(row.stars_count),
         changes_count: Number(row.changes_count ?? 0),
         arrangements_count: Number(row.arrangements_count ?? 0),
@@ -119,10 +125,7 @@ function toVariant(row, setup, parentRow, parentSetup) {
 const NO_SETUP = { heat_sources: [], tools: [] };
 
 async function requireRecipe(recipeId, viewerId, permission, action) {
-    const row = await recipeDb.getRecipeRow(recipeId);
-    if (!row) {
-        throw httpError(404, 'レシピが見つかりません');
-    }
+    const row = await requireVisibleRow(recipeId, viewerId);
     if (!toPermissions(row, viewerId)[permission]) {
         throw httpError(403, `このレシピを${action}する権限がありません`);
     }
@@ -158,7 +161,7 @@ async function getRecipeDetail(recipeId, viewerId = null) {
         steps: detail.steps,
         variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
-            ? { id: visibleParent.recipe_id, title: visibleParent.title, owner: toOwner(visibleParent) }
+            ? { id: visibleParent.public_id, title: visibleParent.title, owner: toOwner(visibleParent) }
             : null,
         latest_commit: detail.latest_commit ? toCommit(detail.latest_commit) : null,
         starred
@@ -233,7 +236,7 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
 async function deleteCheckedRecipe(userId, recipeId) {
     const existing = await requireAdmin(recipeId, userId, '削除');
     const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `レシピを削除: ${existing.title}`);
-    return { ok: true, commit, data: { id: existing.recipe_id } };
+    return { ok: true, commit, data: { id: existing.public_id } };
 }
 
 async function listPopularRecipes(viewerId = null) {
@@ -267,7 +270,7 @@ function toEvent(row) {
         commit: row.commit_hash,
         created_at: row.created_at,
         actor: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
-        recipe: { id: row.recipe_id, title: row.title, thumbnail: row.thumbnail }
+        recipe: { id: row.public_id, title: row.title, thumbnail: row.thumbnail }
     };
 }
 
@@ -424,11 +427,11 @@ async function getCheckedRecipeFamily(recipeId, viewerId = null) {
             ...toRecipe(row, viewerId),
             ...setup,
             variant: toVariant(row, setup, parent, parent ? toolsById.get(parent.recipe_id) : NO_SETUP),
-            tree_parent_id: nearestVisibleAncestorId(row)
+            tree_parent_id: rowsById.get(nearestVisibleAncestorId(row))?.public_id ?? null
         };
     });
 
-    return { ok: true, data: { current_id: current.recipe_id, nodes, truncated } };
+    return { ok: true, data: { current_id: current.public_id, nodes, truncated } };
 }
 
 async function setCheckedRecipeStar(userId, recipeId, starred) {
@@ -444,8 +447,8 @@ function toPullRequest(row, viewerId = null) {
 
     return {
         id: row.id,
-        target_recipe_id: row.target_recipe_id,
-        source_recipe_id: row.source_recipe_id,
+        target_recipe_id: row.target_public_id,
+        source_recipe_id: row.source_public_id,
         title: row.title,
         content: row.content,
         status: row.status,
@@ -471,7 +474,10 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
     if (!source.parent_recipe_id) {
         throw httpError(400, 'アレンジではないレシピは提案できません');
     }
-    await requireViewable(source.parent_recipe_id, userId);
+    const parent = await recipeDb.getRecipeRow(source.parent_recipe_id);
+    if (!parent || !toPermissions(parent, userId).pull) {
+        throw httpError(403, '元のレシピが非公開か削除されているため提案できません');
+    }
 
     const changes = await recipeContentDb.readForkChanges(
         pool, source.recipe_id, source.base_commit
@@ -577,9 +583,10 @@ async function closeCheckedPullRequest(userId, prId) {
 }
 
 async function createCheckedIssue(userId, recipeId, payload = {}) {
-    await requireViewable(recipeId, userId);
+    const recipe = await requireViewable(recipeId, userId);
     const input = issueSchema.assert(payload ?? {});
-    return { ok: true, data: await recipeDb.createIssue(recipeId, userId, input) };
+    const issue = await recipeDb.createIssue(recipeId, userId, input);
+    return { ok: true, data: { ...issue, recipe_id: recipe.public_id } };
 }
 
 module.exports = {

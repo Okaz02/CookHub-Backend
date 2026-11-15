@@ -1,4 +1,5 @@
 const { type } = require('arktype');
+const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
 
 // Number('') is 0, so blank strings must become null before numeric parsing.
 const trimToNull = (value) => {
@@ -145,8 +146,12 @@ const mergeSchema = commitMessageSchema.merge({
     expected_head: type('string | null').default(null)
 });
 
-// :id is a pull request id on the /pull-request routes.
 const recipeParamsSchema = type({
+    id: PUBLIC_ID_PATTERN
+});
+
+// :id is a pull request id on the /pull-request routes.
+const pullRequestParamsSchema = type({
     id: requiredId()
 });
 
@@ -172,6 +177,7 @@ module.exports = {
     commitMessageSchema,
     mergeSchema,
     recipeParamsSchema,
+    pullRequestParamsSchema,
     commitParamsSchema,
     collaboratorParamsSchema
 };

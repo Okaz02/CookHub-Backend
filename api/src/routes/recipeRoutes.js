@@ -2,14 +2,32 @@ const express = require('express');
 const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const validateParams = require('../middleware/validateParams');
-const { recipeParamsSchema, commitParamsSchema, collaboratorParamsSchema } = require('../schemas/recipeSchemas');
+const {
+    recipeParamsSchema,
+    pullRequestParamsSchema,
+    commitParamsSchema,
+    collaboratorParamsSchema
+} = require('../schemas/recipeSchemas');
+const recipeDb = require('../db/recipeDb');
+const { httpError } = require('../utils/httpError');
 const service = require('../services/recipeService');
 
 const router = express.Router();
 
-const byId = validateParams(recipeParamsSchema);
-const byCommit = validateParams(commitParamsSchema);
-const byCollaborator = validateParams(collaboratorParamsSchema);
+// Turns the public :id into the internal recipe_id the services work with.
+const resolveRecipe = asyncHandler(async (req, res, next) => {
+    const recipeId = await recipeDb.getRecipeIdByPublicId(req.params.id);
+    if (recipeId == null) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+    req.params = { ...req.params, id: recipeId };
+    next();
+});
+
+const byId = [validateParams(recipeParamsSchema), resolveRecipe];
+const byCommit = [validateParams(commitParamsSchema), resolveRecipe];
+const byCollaborator = [validateParams(collaboratorParamsSchema), resolveRecipe];
+const byPullRequest = validateParams(pullRequestParamsSchema);
 
 function respond(status, handler) {
     return asyncHandler(async (req, res) => {
@@ -58,8 +76,8 @@ router.post('/:id/issue/create', byId, requireAuth, respond(201, (req, userId) =
 
 router.get('/:id/pull-requests', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedPullRequests(req.params.id, userId)));
 router.post('/:id/pull-request/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
-router.get('/:id/pull-request', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));
-router.post('/:id/pull-request/merge', byId, requireAuth, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
-router.post('/:id/pull-request/close', byId, requireAuth, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
+router.get('/:id/pull-request', byPullRequest, optionalAuth, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));
+router.post('/:id/pull-request/merge', byPullRequest, requireAuth, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
+router.post('/:id/pull-request/close', byPullRequest, requireAuth, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
 
 module.exports = router;

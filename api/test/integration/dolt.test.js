@@ -73,6 +73,15 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.ok(fork.base_commit);
     });
 
+    await t.test('recipes get a random public id that resolves back to them', async () => {
+        const fork = await recipeDb.getRecipeRow(forkId);
+        assert.match(parent.public_id, /^[0-9A-Za-z]{12}$/);
+        assert.notEqual(fork.public_id, parent.public_id);
+        assert.equal(fork.parent_public_id, parent.public_id);
+        assert.equal(await recipeDb.getRecipeIdByPublicId(fork.public_id), forkId);
+        assert.equal(await recipeDb.getRecipeIdByPublicId('000000000000'), null);
+    });
+
     await t.test('history only lists commits that touched the recipe', async () => {
         const commits = await recipeContentDb.listCommits(parentId);
         assert.deepEqual(commits.map((row) => row.message), ['create']);

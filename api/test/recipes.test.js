@@ -2,8 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mockModule, memoryRateLimitDb, startApp, mockSessions, OWNER_TOKEN, OTHER_TOKEN } = require('./helpers');
 
+// Public ids are 12 alphanumerics; these stand in for random ones.
+const pid = (id) => `recipe${String(id).padStart(6, '0')}`;
+
 function recipeRow(overrides) {
     return {
+        public_id: pid(overrides.recipe_id),
+        parent_public_id: overrides.parent_recipe_id ? pid(overrides.parent_recipe_id) : null,
         thumbnail: null,
         description: null,
         servings: 2,
@@ -38,7 +43,7 @@ const accounts = { tanaka: { user_id: 10, username: 'tanaka' }, c: { user_id: 20
 const collaborators = new Set(['4:20', '4:40', '6:20']);
 
 const pullRequest = {
-    id: 7, target_recipe_id: 1, source_recipe_id: 2, user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
+    id: 7, target_recipe_id: 1, source_recipe_id: 2, target_public_id: 'recipe000001', source_public_id: 'recipe000002', user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
     status: 'open', target_owner_id: 10, target_visibility: 'public', target_title: '肉じゃが',
     source_owner_id: 20, source_visibility: 'private', source_title: '秘密の肉じゃが', source_base_commit: 'base'
 };
@@ -68,6 +73,7 @@ mockModule('db/recipeContentDb.js', {
 });
 mockModule('db/recipeDb.js', {
     getRecipeRow: async (id) => recipes[id] ?? null,
+    getRecipeIdByPublicId: async (publicId) => Object.values(recipes).find((row) => row.public_id === publicId)?.recipe_id ?? null,
     getRecipeDetail: async (id) => (recipes[id] ? detail(id) : null),
     listRecipesByParentIds: async (ids) => Object.values(recipes).filter((row) => ids.includes(row.parent_recipe_id)),
     isRecipeStarred: async () => false,
@@ -121,42 +127,44 @@ test('新規作成は公開範囲を省略すると公開になる', async () =>
 });
 
 test('非公開レシピのアレンジは公開を指定しても非公開になる', async () => {
-    const res = await app.call('POST', '/recipes/4/fork', { token: OTHER_TOKEN, body: { visibility: 'public' } });
+    const res = await app.call('POST', `/recipes/${pid(4)}/fork`, { token: OTHER_TOKEN, body: { visibility: 'public' } });
     assert.equal(res.status, 201);
     assert.equal(state.forks.at(-1).visibility, 'private');
 });
 
 test('アレンジで人数か調理器具を変えたものは移植として扱う', async () => {
-    const res = await app.call('GET', '/recipes/3/family', { token: OTHER_TOKEN });
+    const res = await app.call('GET', `/recipes/${pid(3)}/family`, { token: OTHER_TOKEN });
     const variants = Object.fromEntries(res.body.data.nodes.map((node) => [node.id, node.variant]));
-    assert.deepEqual(variants, { 1: 'original', 2: 'arrange', 3: 'port', 5: 'arrange' });
+    assert.deepEqual(variants, { [pid(1)]: 'original', [pid(2)]: 'arrange', [pid(3)]: 'port', [pid(5)]: 'arrange' });
 });
 
 test('家系図は見えないレシピを飛ばして近い祖先につなぐ', async () => {
-    const anonymous = await app.call('GET', '/recipes/3/family');
+    const anonymous = await app.call('GET', `/recipes/${pid(3)}/family`);
     assert.deepEqual(
         anonymous.body.data.nodes.map((node) => [node.id, node.tree_parent_id]).sort(),
-        [[1, null], [3, 1], [5, 1]]
+        [[pid(1), null], [pid(3), pid(1)], [pid(5), pid(1)]]
     );
 
-    const member = await app.call('GET', '/recipes/3/family', { token: OTHER_TOKEN });
+    const member = await app.call('GET', `/recipes/${pid(3)}/family`, { token: OTHER_TOKEN });
     assert.deepEqual(
         member.body.data.nodes.map((node) => [node.id, node.tree_parent_id]).sort(),
-        [[1, null], [2, 1], [3, 2], [5, 1]]
+        [[pid(1), null], [pid(2), pid(1)], [pid(3), pid(2)], [pid(5), pid(1)]]
     );
 });
 
 test('提案一覧では見えない非公開レシピのタイトルを伏せ、提案者の実績を付ける', async () => {
-    const anonymous = await app.call('GET', '/recipes/1/pull-requests');
+    const anonymous = await app.call('GET', `/recipes/${pid(1)}/pull-requests`);
     assert.equal(anonymous.body.data[0].source_title, null);
     assert.equal(anonymous.body.data[0].proposer.stats.proposals_merged, 3);
 
-    const owner = await app.call('GET', '/recipes/1/pull-requests', { token: OWNER_TOKEN });
+    const owner = await app.call('GET', `/recipes/${pid(1)}/pull-requests`, { token: OWNER_TOKEN });
     assert.equal(owner.body.data[0].source_title, '秘密の肉じゃが');
+    assert.equal(owner.body.data[0].target_recipe_id, pid(1));
+    assert.equal(owner.body.data[0].source_recipe_id, pid(2));
 });
 
 test('変えたところが無いアレンジは提案できない', async () => {
-    const res = await app.call('POST', '/recipes/5/pull-request/create', { token: OTHER_TOKEN, body: { title: 't' } });
+    const res = await app.call('POST', `/recipes/${pid(5)}/pull-request/create`, { token: OTHER_TOKEN, body: { title: 't' } });
     assert.equal(res.status, 400);
 });
 
@@ -194,18 +202,18 @@ test('取り込めるのは取り込み先のオーナーだけ', async () => {
 });
 
 test('レシピに関係の無いコミットは 404', async () => {
-    assert.equal((await app.call('GET', '/recipes/1/commits/zzz999')).status, 404);
-    const res = await app.call('GET', '/recipes/1/commits/abc123');
+    assert.equal((await app.call('GET', `/recipes/${pid(1)}/commits/zzz999`)).status, 404);
+    const res = await app.call('GET', `/recipes/${pid(1)}/commits/abc123`);
     assert.equal(res.status, 200);
     assert.equal(res.body.data.snapshot.description, 'old');
     assert.equal(res.body.data.author.email, undefined);
 });
 
 test('以前の版に戻せるのはメンバーだけで、公開範囲は変えない', async () => {
-    assert.equal((await app.call('POST', '/recipes/1/commits/abc123/restore', { token: OTHER_TOKEN })).status, 403);
-    assert.equal((await app.call('POST', '/recipes/1/commits/zzz999/restore', { token: OWNER_TOKEN })).status, 404);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/commits/abc123/restore`, { token: OTHER_TOKEN })).status, 403);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/commits/zzz999/restore`, { token: OWNER_TOKEN })).status, 404);
 
-    const res = await app.call('POST', '/recipes/1/commits/abc123/restore', { token: OWNER_TOKEN });
+    const res = await app.call('POST', `/recipes/${pid(1)}/commits/abc123/restore`, { token: OWNER_TOKEN });
     assert.equal(res.status, 200);
     const { recipe } = state.updates.at(-1);
     assert.equal(recipe.description, 'old');
@@ -214,61 +222,73 @@ test('以前の版に戻せるのはメンバーだけで、公開範囲は変�
     assert.equal(recipe.visibility, undefined);
 });
 
-test('共同編集者は非公開レシピを閲覧・編集できるが、公開範囲は変えられない', async () => {
-    assert.equal((await app.call('GET', '/recipes/4')).status, 403);
-    assert.equal((await app.call('GET', '/recipes/4', { token: OWNER_TOKEN })).status, 403);
+test('非公開レシピはメンバー以外には存在しないのと同じ 404 を返し、連番の id は受け付けない', async () => {
+    assert.equal((await app.call('GET', `/recipes/${pid(4)}`)).status, 404);
+    assert.equal((await app.call('GET', `/recipes/${pid(4)}`, { token: OWNER_TOKEN })).status, 404);
+    assert.equal((await app.call('GET', `/recipes/${pid(4)}/collaborators`)).status, 404);
+    assert.equal((await app.call('GET', '/recipes/recipe999999')).status, 404);
+    assert.equal((await app.call('GET', '/recipes/4')).status, 400);
+});
 
-    const member = await app.call('GET', '/recipes/4', { token: OTHER_TOKEN });
+test('レシピの id と親の id は公開用の id で返す', async () => {
+    const res = await app.call('GET', `/recipes/${pid(5)}`);
+    assert.equal(res.body.data.id, pid(5));
+    assert.equal(res.body.data.parent_recipe_id, pid(1));
+    assert.equal(res.body.data.parent.id, pid(1));
+});
+
+test('共同編集者は非公開レシピを閲覧・編集できるが、公開範囲は変えられない', async () => {
+
+    const member = await app.call('GET', `/recipes/${pid(4)}`, { token: OTHER_TOKEN });
     assert.equal(member.status, 200);
     assert.deepEqual(member.body.data.permissions, { admin: false, push: true, pull: true });
 
-    const edited = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { description: '塩を足す', visibility: 'private' } });
+    const edited = await app.call('PATCH', `/recipes/${pid(4)}`, { token: OTHER_TOKEN, body: { description: '塩を足す', visibility: 'private' } });
     assert.equal(edited.status, 200);
     assert.equal(state.updates.at(-1).recipe.description, '塩を足す');
 
-    const published = await app.call('PATCH', '/recipes/4', { token: OTHER_TOKEN, body: { visibility: 'public' } });
+    const published = await app.call('PATCH', `/recipes/${pid(4)}`, { token: OTHER_TOKEN, body: { visibility: 'public' } });
     assert.equal(published.status, 403);
 });
 
 test('メンバー一覧はメンバーにだけ見せる', async () => {
-    assert.equal((await app.call('GET', '/recipes/4/collaborators')).status, 403);
-    assert.equal((await app.call('GET', '/recipes/1/collaborators', { token: OTHER_TOKEN })).status, 403);
+    assert.equal((await app.call('GET', `/recipes/${pid(1)}/collaborators`, { token: OTHER_TOKEN })).status, 403);
 
-    const res = await app.call('GET', '/recipes/4/collaborators', { token: OTHER_TOKEN });
+    const res = await app.call('GET', `/recipes/${pid(4)}/collaborators`, { token: OTHER_TOKEN });
     assert.equal(res.status, 200);
     assert.equal(res.body.data.owner.user_id, 30);
     assert.deepEqual(res.body.data.collaborators.map((c) => c.user_id), [20, 40]);
 });
 
 test('共同編集者を追加できるのはオーナーだけ', async () => {
-    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OTHER_TOKEN, body: { username: 'c' } })).status, 403);
-    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'nobody' } })).status, 404);
-    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'tanaka' } })).status, 400);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OTHER_TOKEN, body: { username: 'c' } })).status, 403);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OWNER_TOKEN, body: { username: 'nobody' } })).status, 404);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OWNER_TOKEN, body: { username: 'tanaka' } })).status, 400);
 
-    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c', role: 'admin' } })).status, 400);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OWNER_TOKEN, body: { username: 'c', role: 'admin' } })).status, 400);
 
-    const added = await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c', role: 'viewer' } });
+    const added = await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OWNER_TOKEN, body: { username: 'c', role: 'viewer' } });
     assert.equal(added.status, 201);
     assert.equal(added.body.data.role, 'viewer');
     assert.ok(collaborators.has('1:20'));
 
-    assert.equal((await app.call('POST', '/recipes/1/collaborators', { token: OWNER_TOKEN, body: { username: 'c' } })).status, 409);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/collaborators`, { token: OWNER_TOKEN, body: { username: 'c' } })).status, 409);
     collaborators.delete('1:20');
 });
 
 test('見るだけのメンバーは非公開レシピとメンバーを見られるが、編集はできない', async () => {
-    const viewer = await app.call('GET', '/recipes/6', { token: OTHER_TOKEN });
+    const viewer = await app.call('GET', `/recipes/${pid(6)}`, { token: OTHER_TOKEN });
     assert.equal(viewer.status, 200);
     assert.deepEqual(viewer.body.data.permissions, { admin: false, push: false, pull: true });
-    assert.equal((await app.call('PATCH', '/recipes/6', { token: OTHER_TOKEN, body: { description: 'x' } })).status, 403);
-    assert.equal((await app.call('GET', '/recipes/6/collaborators', { token: OTHER_TOKEN })).status, 200);
+    assert.equal((await app.call('PATCH', `/recipes/${pid(6)}`, { token: OTHER_TOKEN, body: { description: 'x' } })).status, 403);
+    assert.equal((await app.call('GET', `/recipes/${pid(6)}/collaborators`, { token: OTHER_TOKEN })).status, 200);
 });
 
 test('メンバーの役割を変えられるのはオーナーだけで、役割は editor か viewer', async () => {
-    const path = '/recipes/6/collaborators/20';
+    const path = `/recipes/${pid(6)}/collaborators/20`;
     assert.equal((await app.call('PATCH', path, { token: OTHER_TOKEN, body: { role: 'editor' } })).status, 403);
     assert.equal((await app.call('PATCH', path, { token: OWNER_TOKEN, body: { role: 'admin' } })).status, 400);
-    assert.equal((await app.call('PATCH', '/recipes/6/collaborators/99', { token: OWNER_TOKEN, body: { role: 'editor' } })).status, 404);
+    assert.equal((await app.call('PATCH', `/recipes/${pid(6)}/collaborators/99`, { token: OWNER_TOKEN, body: { role: 'editor' } })).status, 404);
 
     const changed = await app.call('PATCH', path, { token: OWNER_TOKEN, body: { role: 'editor' } });
     assert.equal(changed.status, 200);
@@ -276,9 +296,9 @@ test('メンバーの役割を変えられるのはオーナーだけで、役�
 });
 
 test('共同編集者は自分で抜けられるが、他のメンバーは外せない', async () => {
-    assert.equal((await app.call('DELETE', '/recipes/4/collaborators/40', { token: OTHER_TOKEN })).status, 403);
+    assert.equal((await app.call('DELETE', `/recipes/${pid(4)}/collaborators/40`, { token: OTHER_TOKEN })).status, 403);
 
-    const left = await app.call('DELETE', '/recipes/4/collaborators/20', { token: OTHER_TOKEN });
+    const left = await app.call('DELETE', `/recipes/${pid(4)}/collaborators/20`, { token: OTHER_TOKEN });
     assert.equal(left.status, 200);
     assert.ok(!collaborators.has('4:20'));
 });
@@ -295,7 +315,7 @@ test('500 では内部のエラー内容を返さない', async (t) => {
     t.mock.method(recipeDb, 'getRecipeRow', async () => {
         throw new Error('ER_SECRET internal detail');
     });
-    const failed = await app.call('GET', '/recipes/1');
+    const failed = await app.call('GET', `/recipes/${pid(1)}`);
     assert.equal(failed.status, 500);
     assert.doesNotMatch(failed.body.error, /ER_SECRET/);
 });

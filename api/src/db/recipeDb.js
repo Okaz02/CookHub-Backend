@@ -2,6 +2,7 @@ const { pool } = require('./pool');
 const { httpError } = require('../utils/httpError');
 const { withTransaction, withVersionedTransaction } = require('./transaction');
 const content = require('./recipeContentDb');
+const { generatePublicId } = require('../utils/publicId');
 
 function collaboratorIdsColumn(recipeAlias, role = null) {
     const roleFilter = role ? ` AND c.role = '${role}'` : '';
@@ -10,7 +11,9 @@ function collaboratorIdsColumn(recipeAlias, role = null) {
 
 const RECIPE_SELECT = `
     SELECT r.recipe_id,
+           r.public_id,
            r.parent_recipe_id,
+           (SELECT pr.public_id FROM recipes pr WHERE pr.recipe_id = r.parent_recipe_id) AS parent_public_id,
            r.visibility,
            r.base_commit,
            r.created_at,
@@ -42,6 +45,11 @@ function visibleParams(viewerId) {
 async function getRecipeRow(recipeId) {
     const [rows] = await pool.query(`${RECIPE_SELECT} WHERE r.recipe_id = ?`, [recipeId]);
     return rows[0] || null;
+}
+
+async function getRecipeIdByPublicId(publicId) {
+    const [rows] = await pool.query('SELECT recipe_id FROM recipes WHERE public_id = ?', [publicId]);
+    return rows[0]?.recipe_id ?? null;
 }
 
 async function getRecipeDetail(recipeId) {
@@ -134,7 +142,7 @@ async function listActiveRecipes(days, limit) {
 
 async function listFeed(userId, limit) {
     const [rows] = await pool.query(
-        `SELECT e.id, e.recipe_id, e.kind, e.message, e.commit_hash, e.created_at,
+        `SELECT e.id, r.public_id, e.kind, e.message, e.commit_hash, e.created_at,
                 a.user_id, a.username, a.avatar_url,
                 rc.title, rc.thumbnail
          FROM recipe_events e
@@ -191,8 +199,8 @@ async function listRecipesByParentIds(parentIds) {
 async function createRecipe(ownerId, { visibility, ...recipeContent }, message) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
-            'INSERT INTO recipes (owner_id, visibility) VALUES (?, ?)',
-            [ownerId, visibility]
+            'INSERT INTO recipes (public_id, owner_id, visibility) VALUES (?, ?, ?)',
+            [generatePublicId(), ownerId, visibility]
         );
         await content.writeContent(connection, result.insertId, recipeContent);
         return result.insertId;
@@ -203,8 +211,8 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message) 
 async function forkRecipe(ownerId, parentRecipeId, { title, visibility }, message) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
-            'INSERT INTO recipes (owner_id, parent_recipe_id, visibility) VALUES (?, ?, ?)',
-            [ownerId, parentRecipeId, visibility]
+            'INSERT INTO recipes (public_id, owner_id, parent_recipe_id, visibility) VALUES (?, ?, ?, ?)',
+            [generatePublicId(), ownerId, parentRecipeId, visibility]
         );
         await content.copyContent(connection, parentRecipeId, result.insertId);
         if (title) {
@@ -306,11 +314,13 @@ const PULL_REQUEST_SELECT = `
     SELECT p.*,
            a.username,
            a.avatar_url,
+           s.public_id AS source_public_id,
            sc.title AS source_title,
            s.owner_id AS source_owner_id,
            s.visibility AS source_visibility,
            s.base_commit AS source_base_commit,
            ${collaboratorIdsColumn('s')} AS source_collaborator_ids,
+           t.public_id AS target_public_id,
            tc.title AS target_title,
            t.owner_id AS target_owner_id,
            t.visibility AS target_visibility,
@@ -404,6 +414,7 @@ async function createIssue(recipeId, userId, { title, content: body }) {
 
 module.exports = {
     getRecipeRow,
+    getRecipeIdByPublicId,
     getRecipeDetail,
     listPopularRecipes,
     listActiveRecipes,
