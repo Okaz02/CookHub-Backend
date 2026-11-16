@@ -34,6 +34,7 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
     process.env.DOLT_DATABASE = database;
     const recipeDb = require('../../src/db/recipeDb');
     const recipeContentDb = require('../../src/db/recipeContentDb');
+    const setupTagDb = require('../../src/db/setupTagDb');
     const { pool } = require('../../src/db/pool');
 
     t.after(async () => {
@@ -205,9 +206,10 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.ok(servingsFirst.includes(microwave));
         assert.ok(servingsFirst.length > 1);
 
-        const tags = await recipeDb.listSetupTags('heat', '', 20);
+        await setupTagDb.registerSetupTags({ heat_sources: ['電子レンジ'], tools: ['耐熱ボウル'] });
+        const tags = await setupTagDb.listSetupTags('heat', '', 20);
         assert.ok(tags.some((tag) => tag.name === '電子レンジ' && tag.count >= 1));
-        assert.deepEqual((await recipeDb.listSetupTags('tool', 'ボウル', 20)).map((tag) => tag.name), ['耐熱ボウル']);
+        assert.deepEqual((await setupTagDb.listSetupTags('tool', 'ボウル', 20)).map((tag) => tag.name), ['耐熱ボウル']);
     });
 
     await t.test('events feed the activity counts, the follow feed and the active ranking', async () => {

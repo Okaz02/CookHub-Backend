@@ -2,6 +2,7 @@ const { pool } = require('../db/pool');
 const recipeDb = require('../db/recipeDb');
 const recipeContentDb = require('../db/recipeContentDb');
 const accountDb = require('../db/accountDb');
+const setupTagDb = require('../db/setupTagDb');
 const {
     createRecipeSchema,
     updateRecipeSchema,
@@ -176,6 +177,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = createRecipeSchema.assert(payload ?? {});
     const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
+    await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
 
@@ -203,6 +205,7 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
     const { commit } = await recipeDb.updateRecipe(
         recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind
     );
+    await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
@@ -253,7 +256,7 @@ async function searchRecipes(query, viewerId = null) {
 
 async function listSetupTags(query) {
     const { kind, q, limit } = setupTagQuerySchema.assert(query ?? {});
-    return { ok: true, data: await recipeDb.listSetupTags(kind, q, limit) };
+    return { ok: true, data: await setupTagDb.listSetupTags(kind, q, limit) };
 }
 
 const ACTIVE_DAYS = 30;

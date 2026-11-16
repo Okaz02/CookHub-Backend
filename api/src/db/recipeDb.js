@@ -111,18 +111,6 @@ async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limi
     return rows;
 }
 
-async function listSetupTags(kind, q, limit) {
-    const [rows] = await pool.query(
-        `SELECT t.name, COUNT(*) AS count
-         FROM recipe_tools t JOIN recipes r ON r.recipe_id = t.recipe_id
-         WHERE t.kind = ? AND r.visibility = 'public' AND t.name LIKE ?
-         GROUP BY t.name
-         ORDER BY count DESC, t.name
-         LIMIT ?`,
-        [kind, `%${escapeLike(q)}%`, limit]
-    );
-    return rows.map((row) => ({ name: row.name, count: Number(row.count) }));
-}
 
 const RECENT_ACTIVITY = `(
     (SELECT COUNT(*) FROM recipe_events ae WHERE ae.recipe_id = r.recipe_id AND ae.created_at > NOW() - INTERVAL ? DAY)
@@ -419,7 +407,6 @@ module.exports = {
     listPopularRecipes,
     listActiveRecipes,
     searchRecipes,
-    listSetupTags,
     listFeed,
     listRecipesByOwner,
     listRecipesSharedWith,

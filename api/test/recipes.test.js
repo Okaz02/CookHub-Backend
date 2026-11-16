@@ -54,12 +54,18 @@ const sugarChange = {
     ingredients: [{ diff_type: 'modified', from_line_id: 'l1', to_line_id: 'l1', from_amount: 10, to_amount: 5 }]
 };
 
-const state = { updates: [], merges: [], creates: [], forks: [], roles: [], forkChanges: { 2: sugarChange, 5: noChanges } };
+const state = { updates: [], merges: [], creates: [], forks: [], roles: [], tags: [], forkChanges: { 2: sugarChange, 5: noChanges } };
 
 mockModule('db/rateLimitDb.js', memoryRateLimitDb());
 mockModule('db/accountDb.js', {
     getAccountByUsername: async (username) => accounts[username] ?? null,
     getAccountStats: async () => ({ proposals_merged: 3, proposals_closed: 1 })
+});
+mockModule('db/setupTagDb.js', {
+    registerSetupTags: async ({ heat_sources = [], tools = [] }) => {
+        state.tags.push(...heat_sources, ...tools);
+    },
+    listSetupTags: async () => [{ name: 'IH', count: 2 }]
 });
 mockModule('db/recipeContentDb.js', {
     listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { heat_sources: ['IH'], tools: ['鍋'] }])),
@@ -118,6 +124,13 @@ test.before(async () => {
     app = await startApp();
 });
 test.after(() => app.close());
+
+test('レシピを保存すると、使った熱源と調理器具をタグとして登録する', async () => {
+    await app.call('POST', '/recipes', { token: OWNER_TOKEN, body: { title: 'x', heat_sources: ['薪'], tools: ['飯ごう'] } });
+    assert.deepEqual(state.tags.slice(-2), ['薪', '飯ごう']);
+    const tags = await app.call('GET', '/recipes/setup-tags?kind=heat');
+    assert.deepEqual(tags.body.data, [{ name: 'IH', count: 2 }]);
+});
 
 test('新規作成は公開範囲を省略すると公開になる', async () => {
     const res = await app.call('POST', '/recipes', { token: OWNER_TOKEN, body: { title: 'x', recipe_status: 'private_draft' } });

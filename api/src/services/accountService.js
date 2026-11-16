@@ -21,6 +21,7 @@ const {
     updateKitchen,
     deleteKitchen
 } = require('../db/accountDb');
+const setupTagDb = require('../db/setupTagDb');
 const { registerSchema, loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
 const { userSearchSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
@@ -149,14 +150,18 @@ async function addKitchen(userId, payload) {
     if (await countKitchens(userId) >= MAX_KITCHENS) {
         throw httpError(409, `キッチンは${MAX_KITCHENS}つまで登録できます`);
     }
-    return { ok: true, data: await createKitchen(userId, kitchen) };
+    const created = await createKitchen(userId, kitchen);
+    await setupTagDb.registerSetupTags(kitchen);
+    return { ok: true, data: created };
 }
 
 async function editKitchen(userId, kitchenId, payload) {
-    const updated = await updateKitchen(userId, kitchenId, kitchenSchema.assert(payload ?? {}));
+    const kitchen = kitchenSchema.assert(payload ?? {});
+    const updated = await updateKitchen(userId, kitchenId, kitchen);
     if (!updated) {
         throw httpError(404, 'キッチンが見つかりません');
     }
+    await setupTagDb.registerSetupTags(kitchen);
     return { ok: true, data: updated };
 }
 
