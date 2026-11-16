@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
+    "@huggingface/transformers": "^3.8.1",
     "arktype": "^2.2.3",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.6",
