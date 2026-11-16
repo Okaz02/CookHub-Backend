@@ -40,6 +40,7 @@ router.get('/popular', optionalAuth, respond(200, (req, userId) => service.listP
 router.get('/active', optionalAuth, respond(200, (req, userId) => service.listActiveRecipes(userId)));
 router.get('/search', optionalAuth, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
 router.get('/setup-tags', respond(200, (req) => service.listSetupTags(req.query)));
+router.get('/ingredients', respond(200, (req) => service.listIngredients(req.query)));
 router.get('/feed', requireAuth, respond(200, (req, userId) => service.listFeed(userId)));
 router.get('/mine', requireAuth, respond(200, (req, userId) => service.listMyRecipes(userId)));
 router.get('/shared', requireAuth, respond(200, (req, userId) => service.listSharedRecipes(userId)));

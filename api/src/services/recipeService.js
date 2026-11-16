@@ -3,12 +3,15 @@ const recipeDb = require('../db/recipeDb');
 const recipeContentDb = require('../db/recipeContentDb');
 const accountDb = require('../db/accountDb');
 const setupTagDb = require('../db/setupTagDb');
+const ingredientDb = require('../db/ingredientDb');
+const { matchIngredient } = require('./ingredientMatcher');
 const {
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
     searchQuerySchema,
     setupTagQuerySchema,
+    ingredientQuerySchema,
     pullRequestSchema,
     issueSchema,
     collaboratorSchema,
@@ -153,12 +156,13 @@ async function getRecipeDetail(recipeId, viewerId = null) {
         ? (await recipeContentDb.listToolsByRecipeIds([visibleParent.recipe_id])).get(visibleParent.recipe_id)
         : NO_SETUP;
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
+    const densities = await ingredientDb.densitiesOf([...new Set(detail.ingredients.map((item) => item.name))]);
 
     return {
         ...toRecipe(detail, viewerId),
         heat_sources: detail.heat_sources,
         tools: detail.tools,
-        ingredients: detail.ingredients,
+        ingredients: detail.ingredients.map((item) => ({ ...item, grams_per_ml: densities.get(item.name) ?? null })),
         steps: detail.steps,
         variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
@@ -174,10 +178,25 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     return { ok: true, data: await getRecipeDetail(recipeId, viewerId) };
 }
 
+let matching = Promise.resolve();
+
+// Runs after the response; one name at a time so saving never waits on the model.
+function registerIngredients(ingredients = []) {
+    const names = [...new Set(ingredients.map((item) => item.name))];
+    matching = matching
+        .then(async () => {
+            for (const name of await ingredientDb.listUntriedNames(names)) {
+                await ingredientDb.saveMatch(name, await matchIngredient(name));
+            }
+        })
+        .catch((error) => console.error('Ingredient matching failed:', error));
+}
+
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = createRecipeSchema.assert(payload ?? {});
     const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
     await setupTagDb.registerSetupTags(recipe);
+    registerIngredients(recipe.ingredients);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
 
@@ -206,6 +225,7 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
         recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind
     );
     await setupTagDb.registerSetupTags(recipe);
+    registerIngredients(recipe.ingredients);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
@@ -257,6 +277,11 @@ async function searchRecipes(query, viewerId = null) {
 async function listSetupTags(query) {
     const { kind, q, limit } = setupTagQuerySchema.assert(query ?? {});
     return { ok: true, data: await setupTagDb.listSetupTags(kind, q, limit) };
+}
+
+async function listIngredients(query) {
+    const { q, limit } = ingredientQuerySchema.assert(query ?? {});
+    return { ok: true, data: await ingredientDb.listIngredients(q, limit) };
 }
 
 const ACTIVE_DAYS = 30;
@@ -603,6 +628,7 @@ module.exports = {
     listActiveRecipes,
     searchRecipes,
     listSetupTags,
+    listIngredients,
     listFeed,
     listRecipesOfUser,
     listMyRecipes,

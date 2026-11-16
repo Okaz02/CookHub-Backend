@@ -35,6 +35,7 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
     const recipeDb = require('../../src/db/recipeDb');
     const recipeContentDb = require('../../src/db/recipeContentDb');
     const setupTagDb = require('../../src/db/setupTagDb');
+    const ingredientDb = require('../../src/db/ingredientDb');
     const { pool } = require('../../src/db/pool');
 
     t.after(async () => {
@@ -213,6 +214,14 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         const tags = await setupTagDb.listSetupTags('heat', '', 20);
         assert.ok(tags.some((tag) => tag.name === '電子レンジ' && tag.count >= 1));
         assert.deepEqual((await setupTagDb.listSetupTags('tool', 'ボウル', 20)).map((tag) => tag.name), ['耐熱ボウル']);
+
+        await ingredientDb.saveMatch('醤油', { fdc_id: 174277, grams_per_ml: 1.078 });
+        await ingredientDb.saveMatch('秘伝のタレ', null);
+        assert.deepEqual(await ingredientDb.listUntriedNames(['醤油', '秘伝のタレ', '砂糖']), ['砂糖']);
+        assert.deepEqual((await ingredientDb.listIngredients('', 50)).map((item) => item.name), ['醤油']);
+        const densities = await ingredientDb.densitiesOf(['醤油', '秘伝のタレ']);
+        assert.equal(densities.get('醤油'), 1.078);
+        assert.equal(densities.has('秘伝のタレ'), false);
     });
 
     await t.test('events feed the activity counts, the follow feed and the active ranking', async () => {

@@ -5,6 +5,7 @@ DROP TABLE IF EXISTS auth_tokens;
 DROP TABLE IF EXISTS account_credentials;
 DROP TABLE IF EXISTS account_follows;
 DROP TABLE IF EXISTS account_kitchens;
+DROP TABLE IF EXISTS ingredients;
 DROP TABLE IF EXISTS setup_tags;
 DROP TABLE IF EXISTS recipe_collaborators;
 DROP TABLE IF EXISTS recipe_stars;
