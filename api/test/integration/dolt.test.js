@@ -206,9 +206,8 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.ok((await ids({ q: '道具の記載なし', tools: [] })).includes(noTools));
         assert.ok(!(await ids({ tools: ['フライパン'] })).includes(parentId));
         assert.ok((await ids({ q: 'じゃがいも', heat: ['電子レンジ'] })).includes(microwave));
-        const servingsFirst = await ids({ servings: original.servings });
-        assert.ok(servingsFirst.includes(microwave));
-        assert.ok(servingsFirst.length > 1);
+        assert.ok((await ids({ servings: original.servings })).includes(microwave));
+        assert.ok(!(await ids({ servings: original.servings + 1 })).includes(microwave));
 
         await setupTagDb.registerSetupTags({ heat_sources: ['電子レンジ'], tools: ['耐熱ボウル'] });
         const tags = await setupTagDb.listSetupTags('heat', '', 20);

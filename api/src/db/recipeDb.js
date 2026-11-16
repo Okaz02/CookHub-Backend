@@ -100,13 +100,17 @@ async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limi
         conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool' AND t.name NOT IN (?))");
         params.push(tools);
     }
+    if (servings !== null) {
+        conditions.push('rc.servings = ?');
+        params.push(servings);
+    }
 
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
          WHERE ${conditions.join(' AND ')}
-         ORDER BY ${servings === null ? '' : 'rc.servings = ? DESC, '}stars_count DESC, r.updated_at DESC
+         ORDER BY stars_count DESC, r.updated_at DESC
          LIMIT ?`,
-        [...params, ...(servings === null ? [] : [servings]), limit]
+        [...params, limit]
     );
     return rows;
 }
