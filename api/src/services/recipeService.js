@@ -249,7 +249,7 @@ async function listPopularRecipes(viewerId = null) {
 async function searchRecipes(query, viewerId = null) {
     const { q, heat, tools, servings, limit } = searchQuerySchema.assert(query ?? {});
     return toRecipeList(
-        await recipeDb.searchRecipes({ q, heat, tools: tools ?? null, servings: servings ?? null }, viewerId, limit),
+        await recipeDb.searchRecipes({ q, heat, tools, servings: servings ?? null }, viewerId, limit),
         viewerId
     );
 }

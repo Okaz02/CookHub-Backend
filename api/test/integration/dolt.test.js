@@ -194,7 +194,7 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         const { recipeId: microwave } = await recipeDb.createRecipe(
             3, { visibility: 'public', ...original, title: 'レンジ肉じゃが', heat_sources: ['電子レンジ'], tools: ['耐熱ボウル'] }, 'create'
         );
-        const ids = async (filters) => (await recipeDb.searchRecipes({ q: '', heat: [], tools: null, ...filters }, null, 50))
+        const ids = async (filters) => (await recipeDb.searchRecipes({ q: '', heat: [], tools: [], ...filters }, null, 50))
             .map((row) => row.recipe_id);
 
         assert.ok((await ids({ heat: ['IH'] })).includes(parentId));

@@ -100,10 +100,10 @@ const csv = () => type('string')
 const searchQuerySchema = type({
     q: type('string.trim').to('string <= 100').default(''),
     heat: csv().default(''),
-    'tools?': csv(),
+    tools: csv().default(''),
     'servings?': type('string | number').pipe(toNumber).to('1 <= number.integer <= 99'),
     limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 100').default(50)
-}).narrow((query, ctx) => query.q !== '' || query.heat.length > 0 || query.tools !== undefined
+}).narrow((query, ctx) => query.q !== '' || query.heat.length > 0 || query.tools.length > 0
     || query.servings !== undefined || ctx.mustBe('a search with a keyword or a filter'));
 
 const setupTagQuerySchema = type({
