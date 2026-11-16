@@ -96,7 +96,7 @@ const csv = () => type('string')
     .pipe((value) => value.split(',').map((item) => item.trim()).filter(Boolean))
     .to(type('string <= 100').array().atMostLength(30));
 
-// tools present (even empty) means "only recipes needing nothing outside this set".
+// tools: recipes that list tools, all inside this set; an empty list does not filter.
 const searchQuerySchema = type({
     q: type('string.trim').to('string <= 100').default(''),
     heat: csv().default(''),

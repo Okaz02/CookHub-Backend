@@ -79,7 +79,8 @@ function escapeLike(value) {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-// heat: works with any of these heat sources. tools: needs nothing outside this set (null = no filter).
+// heat: works with any of these heat sources.
+// tools: lists tools, all of them in this set; recipes with no tools listed are left out (null or empty = no filter).
 async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
@@ -95,10 +96,9 @@ async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limi
         params.push(heat);
     }
     if (tools !== null && tools.length > 0) {
+        conditions.push("EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");
         conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool' AND t.name NOT IN (?))");
         params.push(tools);
-    } else if (tools !== null) {
-        conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");
     }
 
     const [rows] = await pool.query(

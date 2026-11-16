@@ -200,6 +200,9 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         assert.ok((await ids({ heat: ['IH'] })).includes(parentId));
         assert.ok(!(await ids({ heat: ['IH'] })).includes(microwave));
         assert.ok((await ids({ tools: ['鍋', 'フライパン'] })).includes(parentId));
+        const { recipeId: noTools } = await recipeDb.createRecipe(1, { visibility: 'public', ...original, title: '道具の記載なし', tools: [] }, 'no tools');
+        assert.ok(!(await ids({ tools: ['鍋', 'フライパン'] })).includes(noTools));
+        assert.ok((await ids({ q: '道具の記載なし', tools: [] })).includes(noTools));
         assert.ok(!(await ids({ tools: ['フライパン'] })).includes(parentId));
         assert.ok((await ids({ q: 'じゃがいも', heat: ['電子レンジ'] })).includes(microwave));
         const servingsFirst = await ids({ servings: original.servings });
