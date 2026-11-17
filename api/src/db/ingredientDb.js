@@ -1,4 +1,7 @@
 const { pool } = require('./pool');
+const foods = require('../data/fdc-foods.json');
+
+const foodNames = new Map(foods.map((food) => [food.fdc_id, food.name]));
 
 function escapeLike(value) {
     return value.replace(/[\%_]/g, (char) => `\${char}`);
@@ -25,10 +28,13 @@ async function densitiesOf(names) {
         return new Map();
     }
     const [rows] = await pool.query(
-        'SELECT name, grams_per_ml FROM ingredients WHERE fdc_id IS NOT NULL AND name IN (?)',
+        'SELECT name, fdc_id, grams_per_ml FROM ingredients WHERE fdc_id IS NOT NULL AND name IN (?)',
         [names]
     );
-    return new Map(rows.map((row) => [row.name, Number(row.grams_per_ml)]));
+    return new Map(rows.map((row) => [
+        row.name,
+        { grams_per_ml: Number(row.grams_per_ml), food: foodNames.get(row.fdc_id) ?? null }
+    ]));
 }
 
 // Names never tried yet, matched or not.

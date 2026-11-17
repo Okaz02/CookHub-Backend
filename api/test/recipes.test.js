@@ -69,7 +69,9 @@ mockModule('db/setupTagDb.js', {
 });
 mockModule('db/ingredientDb.js', {
     listIngredients: async (q) => [{ name: '砂糖', grams_per_ml: 0.6, count: 1 }].filter((item) => item.name.includes(q)),
-    densitiesOf: async (names) => new Map(names.filter((name) => name === '砂糖').map((name) => [name, 0.6])),
+    densitiesOf: async (names) => new Map(
+        names.filter((name) => name === '砂糖').map((name) => [name, { grams_per_ml: 0.6, food: 'granulated sugars' }])
+    ),
     listUntriedNames: async (names) => names.filter((name) => !state.matched.has(name)),
     saveMatch: async (name, match) => state.matched.set(name, match)
 });
@@ -146,6 +148,7 @@ test('材料の候補は重さの分かる材料から探し、レシピの材�
     assert.deepEqual(found.body.data.map((item) => item.name), ['砂糖']);
     const recipe = await app.call('GET', `/recipes/${pid(1)}`, { token: OWNER_TOKEN });
     assert.equal(recipe.body.data.ingredients[0].grams_per_ml, 0.6);
+    assert.equal(recipe.body.data.ingredients[0].matched_food, 'granulated sugars');
 });
 
 test('保存した材料名は裏で照合し、照合できない名前も試したものとして残す', async () => {

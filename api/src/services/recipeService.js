@@ -162,7 +162,11 @@ async function getRecipeDetail(recipeId, viewerId = null) {
         ...toRecipe(detail, viewerId),
         heat_sources: detail.heat_sources,
         tools: detail.tools,
-        ingredients: detail.ingredients.map((item) => ({ ...item, grams_per_ml: densities.get(item.name) ?? null })),
+        ingredients: detail.ingredients.map((item) => ({
+            ...item,
+            grams_per_ml: densities.get(item.name)?.grams_per_ml ?? null,
+            matched_food: densities.get(item.name)?.food ?? null
+        })),
         steps: detail.steps,
         variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
