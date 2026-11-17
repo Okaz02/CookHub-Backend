@@ -51,7 +51,10 @@ const pullRequest = {
 const noChanges = { info: [], tools: [], ingredients: [], steps: [] };
 const sugarChange = {
     ...noChanges,
-    ingredients: [{ diff_type: 'modified', from_line_id: 'l1', to_line_id: 'l1', from_amount: 10, to_amount: 5 }]
+    ingredients: [{
+        diff_type: 'modified', from_line_id: 'l1', to_line_id: 'l1',
+        from_name: '砂糖', to_name: '砂糖', from_amount: 10, to_amount: 5, from_unit: 'g', to_unit: 'g'
+    }]
 };
 
 const state = { matched: new Map(), updates: [], merges: [], creates: [], forks: [], roles: [], tags: [], forkChanges: { 2: sugarChange, 5: noChanges } };
@@ -151,6 +154,16 @@ test('材料の候補は重さの分かる材料から探し、レシピの材�
     assert.equal(recipe.body.data.ingredients[0].matched_food, 'granulated sugars');
 });
 
+test('レシピの材料は成分表の食品と重さを添え、1人分の塩分・糖質を返す', async () => {
+    const recipe = await app.call('GET', `/recipes/${pid(1)}`, { token: OWNER_TOKEN });
+    const [sugar] = recipe.body.data.ingredients;
+    assert.deepEqual([sugar.food.code, sugar.grams, sugar.weight_basis], ['03003', 10, 'jp']);
+    assert.deepEqual(
+        { salt: recipe.body.data.nutrition.salt, sugar: recipe.body.data.nutrition.sugar, per_serving: recipe.body.data.nutrition.per_serving },
+        { salt: 0, sugar: 5, per_serving: true }
+    );
+});
+
 test('保存した材料名は裏で照合し、照合できない名前も試したものとして残す', async () => {
     await app.call('POST', '/recipes', {
         token: OWNER_TOKEN,
@@ -216,8 +229,19 @@ test('提案の詳細は関係者だけが見られ、Dolt の差分を返す', 
     const owner = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
     assert.equal(owner.status, 200);
     assert.deepEqual(owner.body.data.permissions, { merge: true, close: true });
-    assert.deepEqual(owner.body.data.changes, sugarChange);
+    assert.deepEqual(owner.body.data.changes, {
+        ...sugarChange,
+        ingredients: [{ ...sugarChange.ingredients[0], from_grams: 10, to_grams: 5 }]
+    });
     assert.equal(owner.body.data.source_head, 'head');
+});
+
+test('提案の詳細には、取り込む前と後の1人分の塩分・糖質とその差を付ける', async () => {
+    const owner = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
+    const { before, after, delta } = owner.body.data.nutrition;
+    assert.equal(before.per_serving, true);
+    assert.deepEqual([before.sugar, after.sugar, delta.sugar], [5, 2.5, -2.5]);
+    assert.equal(delta.salt, 0);
 });
 
 test('確認したときから提案が更新されていれば取り込まない', async () => {

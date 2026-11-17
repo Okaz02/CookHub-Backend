@@ -1,5 +1,9 @@
 const { type } = require('arktype');
 const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
+const { normalizeUnit, isKnownUnit } = require('../services/foodTable');
+
+// "少々" and "適量" are amounts in themselves.
+const WORD_UNITS = new Set(['少々', '適量', '適宜']);
 
 // Number('') is 0, so blank strings must become null before numeric parsing.
 const trimToNull = (value) => {
@@ -37,13 +41,6 @@ const toNumber = (value, ctx) => {
     return Number.isNaN(number) ? ctx.error('a number') : number;
 };
 
-const optionalNumber = (max) => {
-    return type('string | number | null')
-        .pipe(trimToNull, toNumber)
-        .to(`number <= ${max} | null`)
-        .default(null);
-};
-
 const requiredId = () => {
     return type('string | number').pipe(toNumber).to('number.integer >= 1');
 };
@@ -52,12 +49,18 @@ const lineId = () => type('string | null').default(null);
 
 const visibility = () => type.enumerated('public', 'private');
 
+// Units come from a fixed list so amounts can be compared and converted; "ml" and "cc" read as "mL".
+const unit = () => type('string | null')
+    .pipe(normalizeUnit)
+    .narrow((value, ctx) => value === null || isKnownUnit(value) || ctx.mustBe('a unit from the list'))
+    .default(null);
+
 const ingredientSchema = type({
     id: lineId(),
     name: requiredText(255),
-    amount: optionalNumber(99999999.99),
-    unit: optionalText(50)
-});
+    amount: type('string | number | null').pipe(trimToNull, toNumber).to('0 <= number <= 99999999.99 | null').default(null),
+    unit: unit()
+}).pipe((item) => (WORD_UNITS.has(item.unit) ? { ...item, amount: null } : item));
 
 const stepSchema = type({
     id: lineId(),

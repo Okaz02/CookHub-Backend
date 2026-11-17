@@ -5,6 +5,7 @@ const accountDb = require('../db/accountDb');
 const setupTagDb = require('../db/setupTagDb');
 const ingredientDb = require('../db/ingredientDb');
 const { matchIngredient } = require('./ingredientMatcher');
+const numbers = require('./recipeNumbers');
 const {
     createRecipeSchema,
     updateRecipeSchema,
@@ -156,17 +157,17 @@ async function getRecipeDetail(recipeId, viewerId = null) {
         ? (await recipeContentDb.listToolsByRecipeIds([visibleParent.recipe_id])).get(visibleParent.recipe_id)
         : NO_SETUP;
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
-    const densities = await ingredientDb.densitiesOf([...new Set(detail.ingredients.map((item) => item.name))]);
+    const [ingredients, nutrition] = await Promise.all([
+        numbers.describeIngredients(detail.ingredients),
+        numbers.nutritionFor(detail)
+    ]);
 
     return {
         ...toRecipe(detail, viewerId),
         heat_sources: detail.heat_sources,
         tools: detail.tools,
-        ingredients: detail.ingredients.map((item) => ({
-            ...item,
-            grams_per_ml: densities.get(item.name)?.grams_per_ml ?? null,
-            matched_food: densities.get(item.name)?.food ?? null
-        })),
+        ingredients,
+        nutrition,
         steps: detail.steps,
         variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
@@ -401,7 +402,8 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
         throw httpError(404, '変更履歴が見つかりません');
     }
     const snapshot = await recipeContentDb.readContent(pool, recipeId, commitId);
-    return { ok: true, data: { ...toCommit(row), changes: row.changes, snapshot } };
+    const [changes, nutrition] = await Promise.all([numbers.annotateChanges(row.changes), numbers.nutritionFor(snapshot)]);
+    return { ok: true, data: { ...toCommit(row), changes, snapshot, nutrition } };
 }
 
 async function loadFamilyRows(current) {
@@ -558,14 +560,19 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
         recipeContentDb.listCommits(source.recipe_id, 1)
     ]);
-    const [proposal] = await withProposerStats([toPullRequest(pullRequest, viewerId)]);
+    const [[proposal], annotated, nutrition] = await Promise.all([
+        withProposerStats([toPullRequest(pullRequest, viewerId)]),
+        numbers.annotateChanges(changes),
+        numbers.proposalNumbers(before, changes)
+    ]);
 
     return {
         ok: true,
         data: {
             ...proposal,
             before,
-            changes,
+            changes: annotated,
+            nutrition,
             source_head: sourceCommits[0]?.commit_hash ?? null,
             permissions: {
                 merge: isOpen && isTargetOwner,

@@ -60,6 +60,7 @@ service層の関数名は、内部で権限チェックを行うものだけ `Ch
 | `recipe_issues.status` | `open` / `closed` |
 | `recipe_tools.kind` | `heat`（熱源）/ `tool`（調理器具） |
 | `recipe_events.kind` | `create`（作成）/ `arrange`（アレンジ）/ `update`（編集）/ `restore`（復元）/ `merge`（提案の取り込み） |
+| `recipe_ingredients.unit` | `api/src/data/units.json` の単位（`g` / `kg` / `大さじ` / `小さじ` / `カップ` / `mL` / `L` / `合` / `個` / `本` / `枚` などの数え方 / `つまみ` / `少々` / `適量` / `適宜`）か `NULL`。`ml` や `cc` は `mL` に読み替える。`少々` / `適量` / `適宜` の `amount` は `NULL` |
 
 `private` のレシピは**メンバー**（オーナーと `recipe_collaborators` の共同編集者）にだけ見える。
 下書きの状態は無い。単独の真偽値は `is_active` のような `is_` で始まる `BOOLEAN` の列にする
@@ -499,10 +500,11 @@ Dolt にはコミットしない（`dolt_ignore`）。
 `visibility` は `public`（デフォルト）/ `private`。`servings` は 1〜99 の整数か `null`、
 `heat_sources` はそのレシピが使える熱源名の配列で10個まで、`tools` は必要な調理器具名の配列で
 30個まで（どちらも1つ100文字まで。重複は1つにまとめる）。
-`ingredients[].amount` は数値（`"3"` のような数字の文字列も受け付ける）。「少々」のように
-数量が無い材料は `amount` / `unit` を省略するか `null` にする。
+`ingredients[].amount` は0以上の数値（`"3"` のような数字の文字列も受け付ける）。`"1〜2"` のような幅は受け付けない。
+`ingredients[].unit` は単位の一覧（[選択肢が決まっている値](#選択肢が決まっている値)）から選ぶ。一覧に無い単位は `400`。
+「少々」のように数量が無い材料は `unit` を `少々` / `適量` / `適宜` にするか、`amount` / `unit` を省略する。
 `thumbnail` / `steps[].image_url` は `http://` か `https://` で始まるURLのみ。
-文字列の長さはDBの列に合わせて、`title` / 材料名が255文字、`unit` が50文字、
+文字列の長さはDBの列に合わせて、`title` / 材料名が255文字、
 `commit_message` が255文字まで。同じ名前のレシピがあっても作成できる。
 
 - `201`: `{ "ok": true, "commit": "<コミットハッシュ>", "data": <レシピ詳細> }`
@@ -592,6 +594,14 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: レシピ詳細。一覧の形に加えて次のキーが入る
   - `heat_sources` / `tools` / `ingredients` / `steps`。材料・手順の各行の `id` は `line_id`（UUID）で、編集時に送り返す
+  - 材料の各行には、送り返さない読み取り専用のキーが付く
+    - `food`: 日本食品標準成分表の食品 `{ code, name, exact }`（`code` は食品番号）。材料名が辞書に無ければ `null`。
+      `exact` が `false` なら名前の一部（「新玉ねぎ」の「玉ねぎ」など）で結びつけた
+    - `grams`: この行の重さ（g）。量が無い・重さの分からない単位なら `null`
+    - `grams_per_ml`: 1 mL あたりの重さ。`weight_basis` が `jp` なら日本の計量（大さじ = 15 mL、カップ = 200 mL）での
+      食材ごとの重さ（しょうゆ大さじ1 = 18 g など）、`usda` なら成分表の辞書に無い材料を USDA の食品で補ったもの（`matched_food` が USDA の食品名）
+    - `grams_per_piece`: この行の単位（`個` / `枚` / `かけ` など）1つあたりの重さ。分からなければ `null`
+  - `nutrition`: 材料から計算した塩分と糖質（[塩分と糖質](#塩分と糖質)）
   - `variant`: `original`（フォークではない）/ `arrange`（アレンジ）/ `port`（移植）。保存はせず、
     元レシピの今の `servings` / `heat_sources` / `tools` と比べてどれかが違えば `port`、同じなら `arrange` とする
     （元レシピが閲覧できない・削除済みなら `arrange`）
@@ -601,6 +611,21 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `400`: `:id` が数値でない
 - `403`: 非公開のレシピで、メンバーではない
 - `404`: レシピが無い
+
+### 塩分と糖質
+
+材料を g に直し、日本食品標準成分表（八訂）増補2023 の100 gあたりの値を掛けて足す。
+
+- `salt`: 食塩相当量（g）
+- `sugar`: 糖質。利用可能炭水化物（質量計。無い食品は差引き法）（g）
+- `per_serving`: `servings` があれば `true` で、`salt` / `sugar` は1人分。無ければレシピ全体の値
+- `counted`: 計算に入った材料名
+- `unknown`: 辞書に無く、計算に入らなかった材料名
+- `unmeasured`: 辞書にはあるが、量が無い（少々など）か重さの分からない単位で、計算に入らなかった材料名
+- `guessed`: 名前の一部で結びつけた材料 `{ name, food }`
+
+材料名と食品番号の辞書は `api/src/data/jp-foods.json`。`api/scripts/build-jp-foods.py` が文部科学省の
+成分表（第2章 本表の Excel）から値を取り出して作る。辞書に名前を足すときはスクリプトの一覧に足して作り直す。
 
 ### PATCH /api/recipes/:id
 

@@ -48,3 +48,22 @@ test('自己紹介は300文字までで、空にすると消える', () => {
     assert.ok(!('avatar_url' in profileUpdateSchema({ bio: 'a' })));
     assert.ok(profileUpdateSchema({ bio: 'a'.repeat(301) }) instanceof ArkErrors);
 });
+
+test('材料の単位は一覧から選んだものだけで、表記ゆれはそろえる', () => {
+    const recipe = recipeSchema({
+        title: 'a',
+        ingredients: [
+            { name: '水', amount: '200', unit: 'ml' },
+            { name: '塩', amount: 1, unit: '少々' },
+            { name: '卵', amount: 2, unit: '' }
+        ]
+    });
+    assert.deepEqual(recipe.ingredients.map(({ amount, unit }) => ({ amount, unit })), [
+        { amount: 200, unit: 'mL' },
+        { amount: null, unit: '少々' },
+        { amount: 2, unit: null }
+    ]);
+    assert.ok(recipeSchema({ title: 'a', ingredients: [{ name: '卵', amount: '1〜2', unit: '個' }] }) instanceof ArkErrors);
+    assert.ok(recipeSchema({ title: 'a', ingredients: [{ name: '卵', amount: 1, unit: 'ダース' }] }) instanceof ArkErrors);
+    assert.ok(recipeSchema({ title: 'a', ingredients: [{ name: '卵', amount: -1, unit: '個' }] }) instanceof ArkErrors);
+});
