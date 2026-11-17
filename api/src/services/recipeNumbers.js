@@ -1,6 +1,6 @@
 // Grams and salt / 糖質 for recipe contents, their versions and proposals.
 const ingredientDb = require('../db/ingredientDb');
-const { findFood, gramsPerMl, toGrams, nutritionOf, nutritionDelta } = require('./foodTable');
+const { findFood, gramsPerMl, toGrams, nutritionOf, nutritionDelta, scaleIngredient } = require('./foodTable');
 
 const roundGrams = (value) => (value == null ? null : Math.round(value * 10) / 10);
 
@@ -91,7 +91,23 @@ async function proposalNumbers(before, changes) {
     return { before: from, after: to, delta: nutritionDelta(from, to) };
 }
 
+/**
+ * The recipe's ingredients for another number of people. A recipe without servings keeps its amounts.
+ * With grams, every amount whose weight is known is written in g.
+ */
+async function portContent(content, { servings = null, grams = false }) {
+    const usda = await usdaDensities(content.ingredients.map((item) => item.name));
+    const target = servings ?? content.servings;
+    const ratio = content.servings && target ? target / content.servings : 1;
+    const ingredients = content.ingredients.map((item) => scaleIngredient(item, ratio, {
+        grams,
+        fallbackGramsPerMl: usda.get(item.name)?.grams_per_ml ?? null
+    }));
+    return { servings: target ?? null, ratio, ingredients };
+}
+
 module.exports = {
+    portContent,
     describeIngredients,
     nutritionFor,
     annotateChanges,

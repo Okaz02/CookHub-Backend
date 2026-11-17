@@ -101,8 +101,8 @@ mockModule('db/recipeDb.js', {
         state.creates.push(recipe);
         return { recipeId: 1, commit: 'h' };
     },
-    forkRecipe: async (ownerId, parentId, input) => {
-        state.forks.push(input);
+    forkRecipe: async (ownerId, parentId, input, message) => {
+        state.forks.push({ ...input, message });
         return { recipeId: 5, commit: 'h' };
     },
     updateRecipe: async (recipeId, userId, recipe, message) => {
@@ -185,6 +185,24 @@ test('非公開レシピのアレンジは公開を指定しても非公開に�
     const res = await app.call('POST', `/recipes/${pid(4)}/fork`, { token: OTHER_TOKEN, body: { visibility: 'public' } });
     assert.equal(res.status, 201);
     assert.equal(state.forks.at(-1).visibility, 'private');
+});
+
+test('人数を指定したアレンジは、材料を換算して人数ごと書き換える', async () => {
+    const res = await app.call('POST', `/recipes/${pid(1)}/fork`, { token: OTHER_TOKEN, body: { servings: 4 } });
+    assert.equal(res.status, 201);
+    const fork = state.forks.at(-1);
+    assert.equal(fork.servings, 4);
+    assert.deepEqual(fork.ingredients.map(({ id, amount, unit }) => ({ id, amount, unit })), [{ id: 'l1', amount: 20, unit: 'g' }]);
+    assert.match(fork.message, /2人分から4人分に換算/);
+});
+
+test('人数を変えたときの材料は、作らずに確かめられる', async () => {
+    const res = await app.call('GET', `/recipes/${pid(1)}/port?servings=1&grams=true`);
+    assert.equal(res.status, 200);
+    assert.deepEqual([res.body.data.servings, res.body.data.ratio], [1, 0.5]);
+    assert.deepEqual(res.body.data.ingredients.map(({ amount, unit, grams }) => ({ amount, unit, grams })), [{ amount: 5, unit: 'g', grams: 5 }]);
+    assert.equal(res.body.data.nutrition.sugar, 5);
+    assert.equal((await app.call('GET', `/recipes/${pid(1)}/port?servings=0`)).status, 400);
 });
 
 test('アレンジで人数か調理器具を変えたものは移植として扱う', async () => {

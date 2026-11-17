@@ -68,11 +68,13 @@ const stepSchema = type({
     image_url: optionalUrl(512)
 });
 
+const servings = () => type('string | number | null').pipe(trimToNull, toNumber).to('1 <= number.integer <= 99 | null');
+
 const recipeFields = {
     title: requiredText(255),
     description: optionalText(),
     thumbnail: optionalUrl(512),
-    servings: type('string | number | null').pipe(trimToNull, toNumber).to('1 <= number.integer <= 99 | null').default(null),
+    servings: servings().default(null),
     heat_sources: requiredText(100).array().atMostLength(10).optional(),
     tools: requiredText(100).array().atMostLength(30).optional(),
     ingredients: ingredientSchema.array().optional(),
@@ -90,9 +92,17 @@ const updateRecipeSchema = type({
     'visibility?': visibility()
 });
 
+// servings ports the recipe to that many people; grams also writes every weighable amount in g.
 const forkSchema = type({
     title: optionalText(255),
-    visibility: visibility().default('private')
+    visibility: visibility().default('private'),
+    servings: servings().default(null),
+    grams: type('boolean').default(false)
+});
+
+const portQuerySchema = type({
+    servings: servings().default(null),
+    grams: type("'true' | 'false' | '1' | '0' | boolean").pipe((value) => value === true || value === 'true' || value === '1').default(false)
 });
 
 const csv = () => type('string')
@@ -175,6 +185,7 @@ module.exports = {
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
+    portQuerySchema,
     searchQuerySchema,
     setupTagQuerySchema,
     ingredientQuerySchema,

@@ -10,6 +10,7 @@ const {
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
+    portQuerySchema,
     searchQuerySchema,
     setupTagQuerySchema,
     ingredientQuerySchema,
@@ -205,16 +206,40 @@ async function createRecipe(ownerId, payload) {
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
 
+function portNote(from, to, grams) {
+    const people = from && to && from !== to ? `${from}人分から${to}人分に換算` : null;
+    return [people, grams ? '分量をgにそろえた' : null].filter(Boolean).join('、');
+}
+
 async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const parent = await requireViewable(recipeId, userId);
     const input = forkSchema.assert(payload ?? {});
     const visibility = parent.visibility === 'private' ? 'private' : input.visibility;
 
+    let port = {};
+    if (input.servings != null || input.grams) {
+        const ported = await numbers.portContent(await recipeContentDb.readContent(pool, parent.recipe_id), input);
+        port = { servings: ported.servings, ingredients: ported.ingredients };
+    }
+    const note = portNote(parent.servings, port.servings, input.grams);
     const { recipeId: forkId, commit } = await recipeDb.forkRecipe(
-        userId, parent.recipe_id, { title: input.title, visibility },
-        `元のレシピ: 「${parent.title}」（${parent.username}さん）`
+        userId, parent.recipe_id, { title: input.title, visibility, ...port },
+        `元のレシピ: 「${parent.title}」（${parent.username}さん）${note ? `を${note}` : ''}`
     );
     return { ok: true, commit, data: await getRecipeDetail(forkId, userId) };
+}
+
+// What a port would look like, without making it.
+async function previewCheckedPort(recipeId, query, viewerId = null) {
+    await requireViewable(recipeId, viewerId);
+    const options = portQuerySchema.assert(query ?? {});
+    const content = await recipeContentDb.readContent(pool, recipeId);
+    const ported = await numbers.portContent(content, options);
+    const [ingredients, nutrition] = await Promise.all([
+        numbers.describeIngredients(ported.ingredients),
+        numbers.nutritionFor({ ...content, ...ported })
+    ]);
+    return { ok: true, data: { servings: ported.servings, ratio: ported.ratio, ingredients, nutrition } };
 }
 
 async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind = 'update') {
@@ -632,6 +657,7 @@ module.exports = {
     getCheckedRecipeDetail,
     createRecipe,
     forkCheckedRecipe,
+    previewCheckedPort,
     updateCheckedRecipe,
     restoreCheckedRecipe,
     deleteCheckedRecipe,

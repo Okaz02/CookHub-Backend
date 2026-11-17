@@ -332,7 +332,8 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | GET | `/api/recipes/:id/collaborators` | 任意 | なし | オーナーと共同編集者の一覧（メンバーのみ） |
 | POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` | 共同編集者を追加（オーナーのみ） |
 | DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
-| POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` | レシピを複製（アレンジ） |
+| GET | `/api/recipes/:id/port` | 任意 | 任意 `servings` `grams` | 人数・単位を換算した材料（作らずに確かめる） |
+| POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
 | GET | `/api/recipes/:id/pull-requests` | 任意 | なし | そのレシピに届いた提案の一覧 |
 | POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | 提案の作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | 提案の詳細と差分（`:id` = **提案のID**） |
@@ -770,20 +771,44 @@ Dolt にはコミットしない（`dolt_ignore`）。
 `:id` は**複製したい元レシピ**のID。
 
 ```json
-{ "title": "肉じゃが（砂糖ひかえめ）", "visibility": "public" }
+{ "title": "肉じゃが（4人分）", "visibility": "public", "servings": 4, "grams": false }
 ```
 
 元レシピの中身（タイトル・説明・サムネイル・人数・熱源・器具・材料・手順）を `line_id` ごと引き継いで作る。
 `title` を送らなければ元レシピと同じ名前になる。`visibility` のデフォルトは `private` で、
-元レシピが `private` なら常に `private` になる。アレンジと移植の区別は送らない（作ったあとに
-人数・熱源・器具を変えると `variant` が `port` になる）。元レシピは `parent_recipe_id` に、
-複製した時点のコミットは `base_commit` に残る。コミットメッセージは `アレンジ: <owner>さんの「<title>」から`。
+元レシピが `private` なら常に `private` になる。元レシピは `parent_recipe_id` に、
+複製した時点のコミットは `base_commit` に残る。コミットメッセージは `元のレシピ: 「<title>」（<owner>さん）`。
+
+`servings`（1〜99）を送ると**移植**になる。材料の量を `servings / 元の人数` 倍にして人数も書き換える
+（元レシピに人数が無ければ量はそのまま）。`grams: true` なら、重さの分かる材料（[塩分と糖質](#塩分と糖質)と同じ辞書）を
+すべて g で書く。量は単位ごとに読みやすく丸める。
+
+| 単位 | 丸め方 |
+| --- | --- |
+| `大さじ` / `小さじ` | 15 mL 以上は大さじの1/2刻み、それ未満は小さじの1/4刻み（小さじ3は大さじ1になる） |
+| `カップ` | 1/4刻み。50 mL 未満は大さじ・小さじにする |
+| `g` / `mL` | 100以上は5刻み、10以上は整数、10未満は0.5刻み（mL は1刻み） |
+| `個` などの数え方 | 1未満は1/4刻み、5未満は1/2刻み、それ以上は整数 |
+| `少々` / `適量` / `つまみ` | 変えない |
+
+コミットメッセージには `を2人分から4人分に換算` のように何をしたかが付く。
+作ったあとに人数・熱源・器具を変えても `variant` は `port` になる。
 
 - `201`: `{ "ok": true, "commit": "...", "data": <複製されたレシピの詳細> }`
 - `400`: 型・長さがスキーマに合わない
 - `401`: トークンが未指定または無効
 - `403`: 非公開のレシピで、メンバーではない
 - `404`: 元レシピが無い
+
+### GET /api/recipes/:id/port
+
+必要なもの: 閲覧できること（`GET /api/recipes/:id` と同じ）。クエリ `servings`（1〜99）と `grams`（`true` / `false`）。
+
+`POST /api/recipes/:id/fork` に同じ `servings` / `grams` を送ったときの材料を、作らずに返す。
+
+- `200`: `{ "ok": true, "data": { "servings": 4, "ratio": 2, "ingredients": [...], "nutrition": {...} } }`。
+  `ingredients` はレシピ詳細と同じ形（`food` / `grams` などが付く）
+- `400`: `servings` が1〜99の整数でない
 
 ### 提案（プルリクエスト）の形
 

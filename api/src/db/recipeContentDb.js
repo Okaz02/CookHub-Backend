@@ -140,6 +140,10 @@ async function writeContent(connection, recipeId, content) {
     }
 }
 
+async function writeIngredients(connection, recipeId, ingredients) {
+    await writeLines(connection, recipeId, LINE_TABLES.ingredients, ingredients);
+}
+
 async function copyContent(connection, fromRecipeId, toRecipeId) {
     await connection.query(
         `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
@@ -403,6 +407,7 @@ module.exports = {
     readContent,
     listToolsByRecipeIds,
     writeContent,
+    writeIngredients,
     copyContent,
     deleteContent,
     listCommits,

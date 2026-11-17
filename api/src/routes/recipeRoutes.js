@@ -72,6 +72,7 @@ router.delete('/:id/collaborators/:userId', byCollaborator, requireAuth, respond
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));
 
+router.get('/:id/port', byId, optionalAuth, respond(200, (req, userId) => service.previewCheckedPort(req.params.id, req.query, userId)));
 router.post('/:id/fork', byId, requireAuth, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
 router.post('/:id/issue/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
 
