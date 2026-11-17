@@ -246,6 +246,13 @@ async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent },
 async function deleteRecipe(recipeId, actorId, message) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         await content.deleteContent(connection, recipeId);
+        const proposals = `SELECT id FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?`;
+        await connection.query(`DELETE FROM recipe_pull_request_comments WHERE pull_request_id IN (${proposals})`, [recipeId, recipeId]);
+        await connection.query(`DELETE FROM recipe_pull_request_issues WHERE pull_request_id IN (${proposals})`, [recipeId, recipeId]);
+        await connection.query(
+            'DELETE FROM recipe_pull_request_issues WHERE issue_id IN (SELECT id FROM recipe_issues WHERE recipe_id = ?)',
+            [recipeId]
+        );
         for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators', 'recipe_events']) {
             await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
         }
@@ -394,6 +401,11 @@ async function mergePullRequest(pullRequest, mergerId, message) {
             await connection.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit, pullRequest.source_recipe_id]);
             await connection.query('UPDATE recipes SET updated_at = NOW() WHERE recipe_id = ?', [pullRequest.target_recipe_id]);
             await recordEvent(connection, { recipeId: pullRequest.target_recipe_id, actorId: mergerId, kind: 'merge', message, commit });
+            await connection.query(
+                `UPDATE recipe_issues SET status = 'closed', closed_at = NOW()
+                 WHERE status = 'open' AND id IN (SELECT issue_id FROM recipe_pull_request_issues WHERE pull_request_id = ?)`,
+                [pullRequest.id]
+            );
         }
     });
 }
@@ -402,12 +414,75 @@ async function closePullRequest(prId) {
     return withTransaction((connection) => finishPullRequest(connection, prId, 'closed'));
 }
 
-async function createIssue(recipeId, userId, { title, content: body }) {
+const ISSUE_SELECT = `
+    SELECT i.id, i.recipe_id, i.commit_hash, i.servings, i.saltiness, i.sweetness, i.content,
+           i.status, i.created_at, i.closed_at, a.user_id, a.username, a.avatar_url
+    FROM recipe_issues i
+    JOIN accounts a ON a.user_id = i.user_id`;
+
+async function getIssue(issueId) {
+    const [rows] = await pool.query(`${ISSUE_SELECT} WHERE i.id = ?`, [issueId]);
+    return rows[0] || null;
+}
+
+async function createIssue(recipeId, userId, { commit_hash, servings, saltiness, sweetness, content: body }) {
     const [result] = await pool.query(
-        'INSERT INTO recipe_issues (recipe_id, user_id, title, content) VALUES (?, ?, ?, ?)',
-        [recipeId, userId, title, body]
+        `INSERT INTO recipe_issues (recipe_id, user_id, commit_hash, servings, saltiness, sweetness, content)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [recipeId, userId, commit_hash, servings, saltiness, sweetness, body]
     );
-    const [rows] = await pool.query('SELECT * FROM recipe_issues WHERE id = ?', [result.insertId]);
+    return getIssue(result.insertId);
+}
+
+async function listIssues(recipeId) {
+    const [rows] = await pool.query(`${ISSUE_SELECT} WHERE i.recipe_id = ? ORDER BY i.id DESC`, [recipeId]);
+    return rows;
+}
+
+async function closeIssue(issueId) {
+    const [result] = await pool.query(
+        "UPDATE recipe_issues SET status = 'closed', closed_at = NOW() WHERE id = ? AND status = 'open'",
+        [issueId]
+    );
+    return result.affectedRows > 0;
+}
+
+async function linkIssues(pullRequestId, issueIds) {
+    if (issueIds.length > 0) {
+        await pool.query(
+            'INSERT IGNORE INTO recipe_pull_request_issues (pull_request_id, issue_id) VALUES ?',
+            [issueIds.map((issueId) => [pullRequestId, issueId])]
+        );
+    }
+}
+
+async function listLinkedIssues(pullRequestId) {
+    const [rows] = await pool.query(
+        `${ISSUE_SELECT}
+         JOIN recipe_pull_request_issues l ON l.issue_id = i.id
+         WHERE l.pull_request_id = ?
+         ORDER BY i.id`,
+        [pullRequestId]
+    );
+    return rows;
+}
+
+const COMMENT_SELECT = `
+    SELECT c.id, c.body, c.created_at, a.user_id, a.username, a.avatar_url
+    FROM recipe_pull_request_comments c
+    JOIN accounts a ON a.user_id = c.user_id`;
+
+async function listComments(pullRequestId) {
+    const [rows] = await pool.query(`${COMMENT_SELECT} WHERE c.pull_request_id = ? ORDER BY c.id`, [pullRequestId]);
+    return rows;
+}
+
+async function createComment(pullRequestId, userId, body) {
+    const [result] = await pool.query(
+        'INSERT INTO recipe_pull_request_comments (pull_request_id, user_id, body) VALUES (?, ?, ?)',
+        [pullRequestId, userId, body]
+    );
+    const [rows] = await pool.query(`${COMMENT_SELECT} WHERE c.id = ?`, [result.insertId]);
     return rows[0];
 }
 
@@ -439,5 +514,12 @@ module.exports = {
     createPullRequest,
     mergePullRequest,
     closePullRequest,
-    createIssue
+    createIssue,
+    getIssue,
+    listIssues,
+    closeIssue,
+    linkIssues,
+    listLinkedIssues,
+    listComments,
+    createComment
 };

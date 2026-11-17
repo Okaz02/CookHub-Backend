@@ -43,7 +43,7 @@ const accounts = { tanaka: { user_id: 10, username: 'tanaka' }, c: { user_id: 20
 const collaborators = new Set(['4:20', '4:40', '6:20']);
 
 const pullRequest = {
-    id: 7, target_recipe_id: 1, source_recipe_id: 2, target_public_id: 'recipe000001', source_public_id: 'recipe000002', user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
+    id: 7, created_at: '2026-01-01T00:00:00Z', target_recipe_id: 1, source_recipe_id: 2, target_public_id: 'recipe000001', source_public_id: 'recipe000002', user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
     status: 'open', target_owner_id: 10, target_visibility: 'public', target_title: '肉じゃが',
     source_owner_id: 20, source_visibility: 'private', source_title: '秘密の肉じゃが', source_base_commit: 'base'
 };
@@ -57,6 +57,9 @@ const sugarChange = {
     }]
 };
 
+const issues = new Map();
+const links = [];
+const comments = [];
 const state = { matched: new Map(), updates: [], merges: [], creates: [], forks: [], roles: [], tags: [], forkChanges: { 2: sugarChange, 5: noChanges } };
 
 mockModule('db/rateLimitDb.js', memoryRateLimitDb());
@@ -76,7 +79,7 @@ mockModule('db/ingredientDb.js', {
 mockModule('db/recipeContentDb.js', {
     listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { heat_sources: ['IH'], tools: ['鍋'] }])),
     readContent: async (executor, id, commit) => (commit ? { ...detail(id), description: 'old' } : detail(id)),
-    listCommits: async () => [{ commit_hash: 'head', message: 'm', committer: 'c', date: 'd' }],
+    listCommits: async () => [{ commit_hash: 'head', message: 'm', committer: 'c', date: '2026-01-02T00:00:00Z' }],
     getCommit: async (recipeId, hash) => (
         hash === 'abc123' ? { commit_hash: hash, message: 'm', committer: 'tanaka', date: 'd', changes: noChanges } : null
     ),
@@ -121,7 +124,30 @@ mockModule('db/recipeDb.js', {
         state.roles.push({ recipeId, userId, role });
         return collaborators.has(`${recipeId}:${userId}`);
     },
-    removeCollaborator: async (recipeId, userId) => collaborators.delete(`${recipeId}:${userId}`)
+    removeCollaborator: async (recipeId, userId) => collaborators.delete(`${recipeId}:${userId}`),
+    createIssue: async (recipeId, userId, input) => {
+        const id = issues.size + 1;
+        issues.set(id, { id, recipe_id: recipeId, user_id: userId, username: 'u', status: 'open', closed_at: null, created_at: 'd', ...input });
+        return issues.get(id);
+    },
+    getIssue: async (id) => issues.get(id) ?? null,
+    listIssues: async (recipeId) => [...issues.values()].filter((issue) => issue.recipe_id === recipeId).reverse(),
+    closeIssue: async (id) => {
+        const issue = issues.get(id);
+        if (issue.status === 'closed') {
+            return false;
+        }
+        issue.status = 'closed';
+        return true;
+    },
+    linkIssues: async (prId, ids) => links.push(...ids.map((id) => [prId, id])),
+    listLinkedIssues: async (prId) => links.filter(([id]) => id === prId).map(([, issueId]) => issues.get(issueId)),
+    listComments: async (prId) => comments.filter((comment) => comment.pull_request_id === prId),
+    createComment: async (prId, userId, body) => {
+        const comment = { id: comments.length + 1, pull_request_id: prId, user_id: userId, username: 'u', body, created_at: 'd' };
+        comments.push(comment);
+        return comment;
+    }
 });
 mockSessions();
 
@@ -232,7 +258,7 @@ test('提案の詳細は関係者だけが見られ、Dolt の差分を返す', 
 
     const owner = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
     assert.equal(owner.status, 200);
-    assert.deepEqual(owner.body.data.permissions, { merge: true, close: true });
+    assert.deepEqual(owner.body.data.permissions, { merge: true, close: true, comment: true });
     assert.deepEqual(owner.body.data.changes, {
         ...sugarChange,
         ingredients: [{ ...sugarChange.ingredients[0], from_grams: 10, to_grams: 5 }]
@@ -388,4 +414,65 @@ test('500 では内部のエラー内容を返さない', async (t) => {
     const failed = await app.call('GET', `/recipes/${pid(1)}`);
     assert.equal(failed.status, 500);
     assert.doesNotMatch(failed.body.error, /ER_SECRET/);
+});
+
+test('作ってみた報告は、作った版（既定は最新）と味の感想を残す', async () => {
+    const res = await app.call('POST', `/recipes/${pid(1)}/issues`, {
+        token: OTHER_TOKEN, body: { saltiness: 'strong', content: 'しょっぱかった', servings: 2 }
+    });
+    assert.equal(res.status, 201);
+    assert.deepEqual(
+        [res.body.data.commit.sha, res.body.data.is_latest, res.body.data.saltiness, res.body.data.recipe_id],
+        ['head', true, 'strong', pid(1)]
+    );
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/issues`, { token: OTHER_TOKEN, body: {} })).status, 400);
+    assert.equal((await app.call('POST', `/recipes/${pid(1)}/issues`, {
+        token: OTHER_TOKEN, body: { commit: 'unknown', saltiness: 'right' }
+    })).status, 404);
+
+    const list = await app.call('GET', `/recipes/${pid(1)}/issues`);
+    assert.deepEqual(list.body.data.summary, {
+        commit: 'head', count: 1, saltiness: { light: 0, right: 0, strong: 1 }, sweetness: { light: 0, right: 0, strong: 0 }
+    });
+});
+
+test('報告を閉じられるのは書いた人とレシピを編集できる人だけ', async () => {
+    const created = await app.call('POST', `/recipes/${pid(1)}/issues`, { token: OWNER_TOKEN, body: { sweetness: 'light' } });
+    const path = `/recipes/${pid(1)}/issues/${created.body.data.id}/close`;
+    assert.equal((await app.call('POST', path, { token: OTHER_TOKEN })).status, 403);
+    assert.equal((await app.call('POST', path, { token: OWNER_TOKEN })).status, 200);
+    assert.equal((await app.call('POST', path, { token: OWNER_TOKEN })).status, 409);
+});
+
+test('提案には元のレシピの報告だけを根拠として付けられ、詳細に載る', async () => {
+    const report = await app.call('POST', `/recipes/${pid(1)}/issues`, { token: OTHER_TOKEN, body: { saltiness: 'strong' } });
+    const other = await app.call('POST', `/recipes/${pid(5)}/issues`, { token: OTHER_TOKEN, body: { saltiness: 'strong' } });
+
+    const wrong = await app.call('POST', `/recipes/${pid(2)}/pull-request/create`, {
+        token: OTHER_TOKEN, body: { title: '減塩', issue_ids: [other.body.data.id] }
+    });
+    assert.equal(wrong.status, 400);
+
+    const created = await app.call('POST', `/recipes/${pid(2)}/pull-request/create`, {
+        token: OTHER_TOKEN, body: { title: '減塩', issue_ids: [report.body.data.id] }
+    });
+    assert.equal(created.status, 201);
+    const detail = await app.call('GET', '/recipes/7/pull-request', { token: OWNER_TOKEN });
+    assert.deepEqual(detail.body.data.issues.map((issue) => issue.id), [report.body.data.id]);
+});
+
+test('提案へのコメントは提案を見られる人が書け、提案後のアレンジの更新と並べて返す', async () => {
+    assert.equal((await app.call('POST', '/recipes/7/pull-request/comments', { body: { body: 'x' } })).status, 401);
+    assert.equal((await app.call('POST', '/recipes/7/pull-request/comments', { token: OWNER_TOKEN, body: { body: ' ' } })).status, 400);
+
+    const posted = await app.call('POST', '/recipes/7/pull-request/comments', {
+        token: OWNER_TOKEN, body: { body: '砂糖はそのままなら取り込みます' }
+    });
+    assert.equal(posted.status, 201);
+    assert.equal(posted.body.data.author.user_id, 10);
+
+    const thread = await app.call('GET', '/recipes/7/pull-request/comments', { token: OTHER_TOKEN });
+    assert.deepEqual(thread.body.data.comments.map((comment) => comment.body), ['砂糖はそのままなら取り込みます']);
+    assert.deepEqual(thread.body.data.updates.map((update) => update.sha), ['head']);
+    assert.equal((await app.call('GET', '/recipes/7/pull-request/comments')).status, 403);
 });
