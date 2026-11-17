@@ -68,7 +68,7 @@ mockModule('db/setupTagDb.js', {
     listSetupTags: async () => [{ name: 'IH', count: 2 }]
 });
 mockModule('db/ingredientDb.js', {
-    listIngredients: async (q) => [{ name: '砂糖', grams_per_ml: 0.6, count: 1 }].filter((item) => item.name.includes(q)),
+    listIngredients: async (q) => [{ name: '砂糖', registered: true, grams_per_ml: 0.6, count: 1 }].filter((item) => item.name.includes(q)),
     densitiesOf: async (names) => new Map(
         names.filter((name) => name === '砂糖').map((name) => [name, { grams_per_ml: 0.6, food: 'granulated sugars' }])
     ),

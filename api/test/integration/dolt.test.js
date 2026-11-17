@@ -217,7 +217,8 @@ test('Dolt data layer', { skip: !enabled && 'set DOLT_INTEGRATION=1 to run' }, a
         await ingredientDb.saveMatch('醤油', { fdc_id: 174277, grams_per_ml: 1.078 });
         await ingredientDb.saveMatch('秘伝のタレ', null);
         assert.deepEqual(await ingredientDb.listUntriedNames(['醤油', '秘伝のタレ', '砂糖']), ['砂糖']);
-        assert.deepEqual((await ingredientDb.listIngredients('', 50)).map((item) => item.name), ['醤油']);
+        const listed = await ingredientDb.listIngredients('', 50);
+        assert.deepEqual(listed.map((item) => [item.name, item.registered]).sort(), [['秘伝のタレ', false], ['醤油', true]]);
         const densities = await ingredientDb.densitiesOf(['醤油', '秘伝のタレ']);
         assert.equal(densities.get('醤油').grams_per_ml, 1.078);
         assert.equal(densities.has('秘伝のタレ'), false);

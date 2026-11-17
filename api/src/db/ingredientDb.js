@@ -7,20 +7,25 @@ function escapeLike(value) {
     return value.replace(/[\%_]/g, (char) => `\${char}`);
 }
 
-// Matched names only; an exact match comes first, then the most used by public recipes.
+// Every name seen, matched or not; an exact match comes first, then the most used by public recipes.
 async function listIngredients(q, limit) {
     const [rows] = await pool.query(
-        `SELECT g.name, g.grams_per_ml, COUNT(r.recipe_id) AS count
+        `SELECT g.name, g.fdc_id, g.grams_per_ml, COUNT(r.recipe_id) AS count
          FROM ingredients g
          LEFT JOIN recipe_ingredients i ON i.name = g.name
          LEFT JOIN recipes r ON r.recipe_id = i.recipe_id AND r.visibility = 'public'
-         WHERE g.fdc_id IS NOT NULL AND g.name LIKE ?
-         GROUP BY g.id, g.name, g.grams_per_ml
+         WHERE g.name LIKE ?
+         GROUP BY g.id, g.name, g.fdc_id, g.grams_per_ml
          ORDER BY g.name = ? DESC, count DESC, g.id
          LIMIT ?`,
         [`%${escapeLike(q)}%`, q, limit]
     );
-    return rows.map((row) => ({ name: row.name, grams_per_ml: Number(row.grams_per_ml), count: Number(row.count) }));
+    return rows.map((row) => ({
+        name: row.name,
+        registered: row.fdc_id != null,
+        grams_per_ml: row.grams_per_ml == null ? null : Number(row.grams_per_ml),
+        count: Number(row.count)
+    }));
 }
 
 async function densitiesOf(names) {
