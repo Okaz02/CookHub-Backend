@@ -1,9 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mockModule, loadModule } = require('./helpers');
-
-mockModule('db/ingredientDb.js', { densitiesOf: async () => new Map() });
-const { applyChangesToContent } = loadModule('services/recipeNumbers.js');
+const { applyChangesToContent } = require('../src/services/recipeNumbers');
 
 test('提案の差分を元のレシピに当てると、取り込んだ後の材料と人数になる', () => {
     const before = {

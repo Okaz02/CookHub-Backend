@@ -1,42 +1,26 @@
 // Grams and salt / 糖質 for recipe contents, their versions and proposals.
-const ingredientDb = require('../db/ingredientDb');
 const { findFood, gramsPerMl, toGrams, nutritionOf, nutritionDelta, scaleIngredient } = require('./foodTable');
 
 const roundGrams = (value) => (value == null ? null : Math.round(value * 10) / 10);
 
-// USDA weight per volume, used only for names outside the Japanese table.
-async function usdaDensities(names) {
-    return ingredientDb.densitiesOf([...new Set(names.filter(Boolean))]);
-}
-
-function describeIngredient(item, usda) {
+function describeIngredient(item) {
     const match = findFood(item.name);
-    const fallback = usda.get(item.name) ?? null;
-    const japanese = gramsPerMl(match?.food);
     return {
         ...item,
         amount: item.amount == null ? null : Number(item.amount),
-        grams: roundGrams(toGrams(item, fallback?.grams_per_ml ?? null)),
-        grams_per_ml: japanese ?? fallback?.grams_per_ml ?? null,
+        grams: roundGrams(toGrams(item)),
+        grams_per_ml: gramsPerMl(match?.food),
         grams_per_piece: match?.food.pieces?.[item.unit] ?? null,
-        weight_basis: japanese != null ? 'jp' : (fallback ? 'usda' : null),
-        food: match ? { code: match.food.code, name: match.food.label, exact: match.exact } : null,
-        matched_food: fallback?.food ?? null
+        food: match ? { code: match.food.code, name: match.food.label, exact: match.exact } : null
     };
 }
 
-async function describeIngredients(ingredients) {
-    const usda = await usdaDensities(ingredients.map((item) => item.name));
-    return ingredients.map((item) => describeIngredient(item, usda));
+function describeIngredients(ingredients) {
+    return ingredients.map(describeIngredient);
 }
 
-async function nutritionFor(content) {
-    if (!content) {
-        return null;
-    }
-    const usda = await usdaDensities(content.ingredients.map((item) => item.name));
-    const densities = new Map([...usda].map(([name, value]) => [name, value.grams_per_ml]));
-    return nutritionOf(content.ingredients, content.servings, densities);
+function nutritionFor(content) {
+    return content ? nutritionOf(content.ingredients, content.servings) : null;
 }
 
 function lineFromDiff(row, prefix) {
@@ -44,19 +28,16 @@ function lineFromDiff(row, prefix) {
 }
 
 // Lets "大さじ1 → 15g" read as the same amount and "150g → 120g" as 30 g less.
-async function annotateChanges(changes) {
+function annotateChanges(changes) {
     if (!changes) {
         return changes;
     }
-    const names = changes.ingredients.flatMap((row) => [row.from_name, row.to_name]);
-    const usda = await usdaDensities(names);
-    const gramsOf = (line) => roundGrams(toGrams(line, usda.get(line.name)?.grams_per_ml ?? null));
     return {
         ...changes,
         ingredients: changes.ingredients.map((row) => ({
             ...row,
-            from_grams: row.diff_type === 'added' ? null : gramsOf(lineFromDiff(row, 'from')),
-            to_grams: row.diff_type === 'removed' ? null : gramsOf(lineFromDiff(row, 'to'))
+            from_grams: row.diff_type === 'added' ? null : roundGrams(toGrams(lineFromDiff(row, 'from'))),
+            to_grams: row.diff_type === 'removed' ? null : roundGrams(toGrams(lineFromDiff(row, 'to')))
         }))
     };
 }
@@ -83,11 +64,12 @@ function applyChangesToContent(before, changes) {
     return { ...info, ingredients: [...lines.values()] };
 }
 
-async function proposalNumbers(before, changes) {
+function proposalNumbers(before, changes) {
     if (!before || !changes) {
         return null;
     }
-    const [from, to] = await Promise.all([nutritionFor(before), nutritionFor(applyChangesToContent(before, changes))]);
+    const from = nutritionFor(before);
+    const to = nutritionFor(applyChangesToContent(before, changes));
     return { before: from, after: to, delta: nutritionDelta(from, to) };
 }
 
@@ -95,14 +77,10 @@ async function proposalNumbers(before, changes) {
  * The recipe's ingredients for another number of people. A recipe without servings keeps its amounts.
  * With grams, every amount whose weight is known is written in g.
  */
-async function portContent(content, { servings = null, grams = false }) {
-    const usda = await usdaDensities(content.ingredients.map((item) => item.name));
+function portContent(content, { servings = null, grams = false }) {
     const target = servings ?? content.servings;
     const ratio = content.servings && target ? target / content.servings : 1;
-    const ingredients = content.ingredients.map((item) => scaleIngredient(item, ratio, {
-        grams,
-        fallbackGramsPerMl: usda.get(item.name)?.grams_per_ml ?? null
-    }));
+    const ingredients = content.ingredients.map((item) => scaleIngredient(item, ratio, { grams }));
     return { servings: target ?? null, ratio, ingredients };
 }
 

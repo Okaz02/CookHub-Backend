@@ -71,15 +71,7 @@ mockModule('db/setupTagDb.js', {
     listSetupTags: async () => [{ name: 'IH', count: 2 }]
 });
 mockModule('db/ingredientDb.js', {
-    listIngredients: async (q) => [{ name: '砂糖', registered: true, grams_per_ml: 0.6, count: 1 }].filter((item) => item.name.includes(q)),
-    densitiesOf: async (names) => new Map(
-        names.filter((name) => name === '砂糖').map((name) => [name, { grams_per_ml: 0.6, food: 'granulated sugars' }])
-    ),
-    listUntriedNames: async (names) => names.filter((name) => !state.matched.has(name)),
-    saveMatch: async (name, match) => state.matched.set(name, match)
-});
-mockModule('services/ingredientMatcher.js', {
-    matchIngredient: async (name) => (name === '醤油' ? { fdc_id: 1, grams_per_ml: 1.1, score: 0.9 } : null)
+    listUsedNames: async (q) => [{ name: '秘伝のタレ', count: 3 }, { name: '砂糖', count: 1 }].filter((item) => item.name.includes(q))
 });
 mockModule('db/recipeContentDb.js', {
     listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { heat_sources: ['IH'], tools: ['鍋'] }])),
@@ -146,32 +138,26 @@ test('レシピを保存すると、使った熱源と調理器具をタグと�
     assert.deepEqual(tags.body.data, [{ name: 'IH', count: 2 }]);
 });
 
-test('材料の候補は重さの分かる材料から探し、レシピの材料にはその重さを添える', async () => {
-    const found = await app.call('GET', `/recipes/ingredients?q=${encodeURIComponent('砂')}`);
-    assert.deepEqual(found.body.data.map((item) => item.name), ['砂糖']);
-    const recipe = await app.call('GET', `/recipes/${pid(1)}`, { token: OWNER_TOKEN });
-    assert.equal(recipe.body.data.ingredients[0].grams_per_ml, 0.6);
-    assert.equal(recipe.body.data.ingredients[0].matched_food, 'granulated sugars');
-});
-
 test('レシピの材料は成分表の食品と重さを添え、1人分の塩分・糖質を返す', async () => {
     const recipe = await app.call('GET', `/recipes/${pid(1)}`, { token: OWNER_TOKEN });
     const [sugar] = recipe.body.data.ingredients;
-    assert.deepEqual([sugar.food.code, sugar.grams, sugar.weight_basis], ['03003', 10, 'jp']);
+    assert.deepEqual([sugar.food.code, sugar.grams, sugar.grams_per_ml], ['03003', 10, 0.6]);
     assert.deepEqual(
         { salt: recipe.body.data.nutrition.salt, sugar: recipe.body.data.nutrition.sugar, per_serving: recipe.body.data.nutrition.per_serving },
         { salt: 0, sugar: 5, per_serving: true }
     );
 });
 
-test('保存した材料名は裏で照合し、照合できない名前も試したものとして残す', async () => {
-    await app.call('POST', '/recipes', {
-        token: OWNER_TOKEN,
-        body: { title: 'x', ingredients: [{ name: '醤油', amount: 1, unit: '大さじ' }, { name: '秘伝のタレ', amount: 1, unit: '大さじ' }] }
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(state.matched.get('醤油').grams_per_ml, 1.1);
-    assert.equal(state.matched.get('秘伝のタレ'), null);
+test('材料の候補は成分表の辞書と公開レシピで使われた名前から出し、辞書にある名前に印を付ける', async () => {
+    const found = await app.call('GET', `/recipes/ingredients?q=${encodeURIComponent('砂糖')}`);
+    const byName = Object.fromEntries(found.body.data.map((item) => [item.name, item]));
+    assert.equal(found.body.data[0].name, '砂糖');
+    assert.deepEqual([byName['砂糖'].registered, byName['砂糖'].count], [true, 1]);
+    assert.ok(byName['粉砂糖'].registered);
+
+    const own = await app.call('GET', `/recipes/ingredients?q=${encodeURIComponent('タレ')}`);
+    assert.deepEqual(own.body.data[0], { name: '秘伝のタレ', registered: false, count: 3 });
+    assert.ok(own.body.data.some((item) => item.name === '焼肉のたれ' && item.registered));
 });
 
 test('新規作成は公開範囲を省略すると公開になる', async () => {

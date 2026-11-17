@@ -35,7 +35,6 @@ test('大さじ・カップは日本の計量（大さじ15mL・カップ200mL�
     assert.equal(toGrams({ name: '豚バラ肉', amount: 0.2, unit: 'kg' }), 200);
     assert.equal(toGrams({ name: '塩', amount: null, unit: '少々' }), null);
     assert.equal(toGrams({ name: '謎の粉', amount: 1, unit: '大さじ' }), null);
-    assert.equal(toGrams({ name: '謎の粉', amount: 1, unit: '大さじ' }, 0.5), 7.5);
 });
 
 test('塩分と糖質は1人分あたりで出し、数えられなかった材料を分けて返す', () => {

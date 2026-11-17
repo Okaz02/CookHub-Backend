@@ -1,6 +1,5 @@
 // Ingredient names → 日本食品標準成分表（八訂）増補2023 foods, for grams, salt and 糖質.
-// Spoon weights are the usual Japanese kitchen weights (大さじ = 15 mL, カップ = 200 mL),
-// not US cups or USDA portions.
+// Spoon weights are the usual Japanese kitchen weights (大さじ = 15 mL, カップ = 200 mL).
 const jpFoods = require('../data/jp-foods.json');
 const { units } = require('../data/units.json');
 
@@ -64,18 +63,19 @@ function findFood(name) {
     return contained ? { food: foodByKey.get(contained), exact: false } : null;
 }
 
-function gramsPerMl(food, fallbackGramsPerMl = null) {
-    if (food?.tbsp) {
-        return food.tbsp / 15;
-    }
-    return fallbackGramsPerMl;
+// Weight per volume only for foods with a known spoon weight; others are not guessed.
+// Dictionary names containing q, for ingredient suggestions.
+function searchFoodNames(q) {
+    const key = nameKey(q);
+    return foods.flatMap((food) => food.names).filter((name) => nameKey(name).includes(key));
 }
 
-/**
- * Grams of one ingredient line, or null when it cannot be weighed (少々, unknown pieces, ...).
- * fallbackGramsPerMl is the USDA weight per volume for names outside the Japanese table.
- */
-function toGrams({ name, amount, unit }, fallbackGramsPerMl = null) {
+function gramsPerMl(food) {
+    return food?.tbsp ? food.tbsp / 15 : null;
+}
+
+// Grams of one ingredient line, or null when it cannot be weighed (少々, unknown pieces, ...).
+function toGrams({ name, amount, unit }) {
     const value = amount == null ? null : Number(amount);
     if (value == null || !Number.isFinite(value)) {
         return null;
@@ -86,7 +86,7 @@ function toGrams({ name, amount, unit }, fallbackGramsPerMl = null) {
         return value * definition.factor;
     }
     if (definition?.group === 'volume') {
-        const density = gramsPerMl(food, fallbackGramsPerMl);
+        const density = gramsPerMl(food);
         return density == null ? null : value * definition.factor * density;
     }
     const perPiece = food?.pieces?.[definition?.name ?? ''];
@@ -102,7 +102,7 @@ function round(value, digits = 1) {
  * Salt (食塩相当量) and 糖質 (利用可能炭水化物) for a whole recipe, per serving when servings is set.
  * Lines that cannot be counted are listed so the total is never mistaken for complete.
  */
-function nutritionOf(ingredients = [], servings = null, fallbackDensities = new Map()) {
+function nutritionOf(ingredients = [], servings = null) {
     let salt = 0;
     let sugar = 0;
     const counted = [];
@@ -115,7 +115,7 @@ function nutritionOf(ingredients = [], servings = null, fallbackDensities = new 
             unknown.push(item.name);
             continue;
         }
-        const grams = toGrams(item, fallbackDensities.get(item.name) ?? null);
+        const grams = toGrams(item);
         if (grams == null) {
             unmeasured.push(item.name);
             continue;
@@ -181,10 +181,10 @@ function roundVolume(ml, unit) {
 }
 
 /**
- * Scales one ingredient line by ratio. With toGramsToo, anything that can be weighed is written in g.
+ * Scales one ingredient line by ratio. With grams, anything that can be weighed is written in g.
  * Words like 少々 and lines without an amount are left as they are.
  */
-function scaleIngredient(item, ratio, { grams = false, fallbackGramsPerMl = null } = {}) {
+function scaleIngredient(item, ratio, { grams = false } = {}) {
     const unit = normalizeUnit(item.unit);
     const value = item.amount == null ? null : Number(item.amount);
     if (value == null || !Number.isFinite(value)) {
@@ -192,7 +192,7 @@ function scaleIngredient(item, ratio, { grams = false, fallbackGramsPerMl = null
     }
     const definition = unitByName.get(unit);
     if (grams && definition?.group !== 'weight') {
-        const weight = toGrams({ ...item, unit }, fallbackGramsPerMl);
+        const weight = toGrams({ ...item, unit });
         if (weight != null) {
             return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
         }
@@ -218,6 +218,7 @@ module.exports = {
     isKnownUnit,
     nameKey,
     findFood,
+    searchFoodNames,
     gramsPerMl,
     toGrams,
     nutritionOf,

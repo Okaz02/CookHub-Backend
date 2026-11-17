@@ -4,8 +4,8 @@ const recipeContentDb = require('../db/recipeContentDb');
 const accountDb = require('../db/accountDb');
 const setupTagDb = require('../db/setupTagDb');
 const ingredientDb = require('../db/ingredientDb');
-const { matchIngredient } = require('./ingredientMatcher');
 const numbers = require('./recipeNumbers');
+const { findFood, searchFoodNames } = require('./foodTable');
 const {
     createRecipeSchema,
     updateRecipeSchema,
@@ -158,17 +158,13 @@ async function getRecipeDetail(recipeId, viewerId = null) {
         ? (await recipeContentDb.listToolsByRecipeIds([visibleParent.recipe_id])).get(visibleParent.recipe_id)
         : NO_SETUP;
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
-    const [ingredients, nutrition] = await Promise.all([
-        numbers.describeIngredients(detail.ingredients),
-        numbers.nutritionFor(detail)
-    ]);
 
     return {
         ...toRecipe(detail, viewerId),
         heat_sources: detail.heat_sources,
         tools: detail.tools,
-        ingredients,
-        nutrition,
+        ingredients: numbers.describeIngredients(detail.ingredients),
+        nutrition: numbers.nutritionFor(detail),
         steps: detail.steps,
         variant: toVariant(detail, detail, visibleParent, parentSetup),
         parent: visibleParent
@@ -184,25 +180,10 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     return { ok: true, data: await getRecipeDetail(recipeId, viewerId) };
 }
 
-let matching = Promise.resolve();
-
-// Runs after the response; one name at a time so saving never waits on the model.
-function registerIngredients(ingredients = []) {
-    const names = [...new Set(ingredients.map((item) => item.name))];
-    matching = matching
-        .then(async () => {
-            for (const name of await ingredientDb.listUntriedNames(names)) {
-                await ingredientDb.saveMatch(name, await matchIngredient(name));
-            }
-        })
-        .catch((error) => console.error('Ingredient matching failed:', error));
-}
-
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = createRecipeSchema.assert(payload ?? {});
     const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
     await setupTagDb.registerSetupTags(recipe);
-    registerIngredients(recipe.ingredients);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
 
@@ -218,7 +199,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
 
     let port = {};
     if (input.servings != null || input.grams) {
-        const ported = await numbers.portContent(await recipeContentDb.readContent(pool, parent.recipe_id), input);
+        const ported = numbers.portContent(await recipeContentDb.readContent(pool, parent.recipe_id), input);
         port = { servings: ported.servings, ingredients: ported.ingredients };
     }
     const note = portNote(parent.servings, port.servings, input.grams);
@@ -234,12 +215,16 @@ async function previewCheckedPort(recipeId, query, viewerId = null) {
     await requireViewable(recipeId, viewerId);
     const options = portQuerySchema.assert(query ?? {});
     const content = await recipeContentDb.readContent(pool, recipeId);
-    const ported = await numbers.portContent(content, options);
-    const [ingredients, nutrition] = await Promise.all([
-        numbers.describeIngredients(ported.ingredients),
-        numbers.nutritionFor({ ...content, ...ported })
-    ]);
-    return { ok: true, data: { servings: ported.servings, ratio: ported.ratio, ingredients, nutrition } };
+    const ported = numbers.portContent(content, options);
+    return {
+        ok: true,
+        data: {
+            servings: ported.servings,
+            ratio: ported.ratio,
+            ingredients: numbers.describeIngredients(ported.ingredients),
+            nutrition: numbers.nutritionFor({ ...content, ...ported })
+        }
+    };
 }
 
 async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind = 'update') {
@@ -255,7 +240,6 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
         recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind
     );
     await setupTagDb.registerSetupTags(recipe);
-    registerIngredients(recipe.ingredients);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
@@ -311,7 +295,14 @@ async function listSetupTags(query) {
 
 async function listIngredients(query) {
     const { q, limit } = ingredientQuerySchema.assert(query ?? {});
-    return { ok: true, data: await ingredientDb.listIngredients(q, limit) };
+    const used = await ingredientDb.listUsedNames(q, limit);
+    const counts = new Map(used.map((item) => [item.name, item.count]));
+    const names = [...new Set([...searchFoodNames(q), ...used.map((item) => item.name)])];
+    const data = names
+        .map((name) => ({ name, registered: findFood(name)?.exact === true, count: counts.get(name) ?? 0 }))
+        .sort((a, b) => (b.name === q) - (a.name === q) || b.count - a.count || b.registered - a.registered)
+        .slice(0, limit);
+    return { ok: true, data };
 }
 
 const ACTIVE_DAYS = 30;
@@ -427,8 +418,10 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
         throw httpError(404, '変更履歴が見つかりません');
     }
     const snapshot = await recipeContentDb.readContent(pool, recipeId, commitId);
-    const [changes, nutrition] = await Promise.all([numbers.annotateChanges(row.changes), numbers.nutritionFor(snapshot)]);
-    return { ok: true, data: { ...toCommit(row), changes, snapshot, nutrition } };
+    return {
+        ok: true,
+        data: { ...toCommit(row), changes: numbers.annotateChanges(row.changes), snapshot, nutrition: numbers.nutritionFor(snapshot) }
+    };
 }
 
 async function loadFamilyRows(current) {
@@ -585,19 +578,15 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
         recipeContentDb.listCommits(source.recipe_id, 1)
     ]);
-    const [[proposal], annotated, nutrition] = await Promise.all([
-        withProposerStats([toPullRequest(pullRequest, viewerId)]),
-        numbers.annotateChanges(changes),
-        numbers.proposalNumbers(before, changes)
-    ]);
+    const [proposal] = await withProposerStats([toPullRequest(pullRequest, viewerId)]);
 
     return {
         ok: true,
         data: {
             ...proposal,
             before,
-            changes: annotated,
-            nutrition,
+            changes: numbers.annotateChanges(changes),
+            nutrition: numbers.proposalNumbers(before, changes),
             source_head: sourceCommits[0]?.commit_hash ?? null,
             permissions: {
                 merge: isOpen && isTargetOwner,

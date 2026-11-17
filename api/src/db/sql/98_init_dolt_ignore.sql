@@ -13,5 +13,4 @@ REPLACE INTO dolt_ignore (pattern, ignored) VALUES
     ('recipe_pull_requests', true),
     ('recipe_issues', true),
     ('recipe_events', true),
-    ('setup_tags', true),
-    ('ingredients', true);
+    ('setup_tags', true);
