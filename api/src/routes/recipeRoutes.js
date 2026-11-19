@@ -6,7 +6,6 @@ const {
     recipeParamsSchema,
     pullRequestParamsSchema,
     commitParamsSchema,
-    issueParamsSchema,
     collaboratorParamsSchema
 } = require('../schemas/recipeSchemas');
 const recipeDb = require('../db/recipeDb');
@@ -28,7 +27,6 @@ const resolveRecipe = asyncHandler(async (req, res, next) => {
 const byId = [validateParams(recipeParamsSchema), resolveRecipe];
 const byCommit = [validateParams(commitParamsSchema), resolveRecipe];
 const byCollaborator = [validateParams(collaboratorParamsSchema), resolveRecipe];
-const byIssue = [validateParams(issueParamsSchema), resolveRecipe];
 const byPullRequest = validateParams(pullRequestParamsSchema);
 
 function respond(status, handler) {
@@ -76,11 +74,7 @@ router.delete('/:id/collaborators/:userId', byCollaborator, requireAuth, respond
 
 router.get('/:id/port', byId, optionalAuth, respond(200, (req, userId) => service.previewCheckedPort(req.params.id, req.query, userId)));
 router.post('/:id/fork', byId, requireAuth, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
-router.get('/:id/issues', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedIssues(req.params.id, userId)));
-router.post('/:id/issues', byId, requireAuth, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
-router.post('/:id/issues/:issueId/close', byIssue, requireAuth, respond(200, (req, userId) => (
-    service.closeCheckedIssue(userId, req.params.id, req.params.issueId)
-)));
+router.post('/:id/issue/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
 
 router.get('/:id/pull-requests', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedPullRequests(req.params.id, userId)));
 router.post('/:id/pull-request/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));

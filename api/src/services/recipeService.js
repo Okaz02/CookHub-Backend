@@ -539,13 +539,8 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
 
-    const { issue_ids, ...input } = pullRequestSchema.assert(payload ?? {});
-    const issues = await Promise.all([...new Set(issue_ids)].map((id) => recipeDb.getIssue(id)));
-    if (issues.some((issue) => !issue || issue.recipe_id !== source.parent_recipe_id)) {
-        throw httpError(400, '元のレシピの報告ではないものが含まれています');
-    }
+    const input = pullRequestSchema.assert(payload ?? {});
     const pullRequest = await recipeDb.createPullRequest(recipeId, source.parent_recipe_id, userId, input);
-    await recipeDb.linkIssues(pullRequest.id, issues.map((issue) => issue.id));
     return { ok: true, data: toPullRequest(pullRequest, userId) };
 }
 
@@ -584,12 +579,10 @@ async function getCheckedPullRequest(prId, viewerId = null) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
-    const [before, changes, sourceCommits, issueRows, { commitsBySha, latestSha }] = await Promise.all([
+    const [before, changes, sourceCommits] = await Promise.all([
         recipeContentDb.readContent(pool, target.recipe_id),
         isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
-        recipeContentDb.listCommits(source.recipe_id, 1),
-        recipeDb.listLinkedIssues(pullRequest.id),
-        issueContext(target.recipe_id)
+        recipeContentDb.listCommits(source.recipe_id, 1)
     ]);
     const [proposal] = await withProposerStats([toPullRequest(pullRequest, viewerId)]);
 
@@ -600,7 +593,6 @@ async function getCheckedPullRequest(prId, viewerId = null) {
             before,
             changes: numbers.annotateChanges(changes),
             nutrition: numbers.proposalNumbers(before, changes),
-            issues: issueRows.map((row) => toIssue(row, target.public_id, commitsBySha, latestSha)),
             source_head: sourceCommits[0]?.commit_hash ?? null,
             permissions: {
                 merge: isOpen && isTargetOwner,
@@ -681,71 +673,11 @@ async function closeCheckedPullRequest(userId, prId) {
     return { ok: true, data: toPullRequest(await recipeDb.getPullRequest(prId), userId) };
 }
 
-const TASTES = ['light', 'right', 'strong'];
-
-function toIssue(row, recipePublicId, commitsBySha, latestSha) {
-    const commit = row.commit_hash ? commitsBySha.get(row.commit_hash) ?? null : null;
-    return {
-        id: row.id,
-        recipe_id: recipePublicId,
-        author: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
-        commit: row.commit_hash ? { sha: row.commit_hash, message: commit?.message ?? null, date: commit?.date ?? null } : null,
-        is_latest: row.commit_hash != null && row.commit_hash === latestSha,
-        servings: row.servings,
-        saltiness: row.saltiness,
-        sweetness: row.sweetness,
-        content: row.content,
-        status: row.status,
-        created_at: row.created_at,
-        closed_at: row.closed_at
-    };
-}
-
-// How the latest version tasted to the people who cooked it.
-function summarizeIssues(issues, latestSha) {
-    const latest = issues.filter((issue) => issue.commit?.sha === latestSha);
-    const count = (key) => Object.fromEntries(TASTES.map((taste) => [taste, latest.filter((issue) => issue[key] === taste).length]));
-    return { commit: latestSha, count: latest.length, saltiness: count('saltiness'), sweetness: count('sweetness') };
-}
-
-async function issueContext(recipeId) {
-    const commits = await recipeContentDb.listCommits(recipeId, LIST_LIMIT);
-    return { commitsBySha: new Map(commits.map((commit) => [commit.commit_hash, commit])), latestSha: commits[0]?.commit_hash ?? null };
-}
-
-async function listCheckedIssues(recipeId, viewerId = null) {
-    const recipe = await requireViewable(recipeId, viewerId);
-    const [rows, { commitsBySha, latestSha }] = await Promise.all([recipeDb.listIssues(recipeId), issueContext(recipeId)]);
-    const issues = rows.map((row) => toIssue(row, recipe.public_id, commitsBySha, latestSha));
-    return { ok: true, data: { issues, summary: summarizeIssues(issues, latestSha) } };
-}
-
 async function createCheckedIssue(userId, recipeId, payload = {}) {
     const recipe = await requireViewable(recipeId, userId);
-    const { commit, ...input } = issueSchema.assert(payload ?? {});
-    const { commitsBySha, latestSha } = await issueContext(recipeId);
-    if (commit && !commitsBySha.has(commit)) {
-        throw httpError(404, 'その版が見つかりません');
-    }
-    const row = await recipeDb.createIssue(recipeId, userId, { ...input, commit_hash: commit ?? latestSha });
-    return { ok: true, data: toIssue(row, recipe.public_id, commitsBySha, latestSha) };
-}
-
-// The reporter, or anyone who can edit the recipe, closes a report once it has been dealt with.
-async function closeCheckedIssue(userId, recipeId, issueId) {
-    const recipe = await requireViewable(recipeId, userId);
-    const issue = await recipeDb.getIssue(issueId);
-    if (!issue || issue.recipe_id !== recipeId) {
-        throw httpError(404, '報告が見つかりません');
-    }
-    if (issue.user_id !== userId && !toPermissions(recipe, userId).push) {
-        throw httpError(403, 'この報告を閉じる権限がありません');
-    }
-    if (!await recipeDb.closeIssue(issueId)) {
-        throw httpError(409, 'この報告は既に閉じています');
-    }
-    const { commitsBySha, latestSha } = await issueContext(recipeId);
-    return { ok: true, data: toIssue(await recipeDb.getIssue(issueId), recipe.public_id, commitsBySha, latestSha) };
+    const input = issueSchema.assert(payload ?? {});
+    const issue = await recipeDb.createIssue(recipeId, userId, input);
+    return { ok: true, data: { ...issue, recipe_id: recipe.public_id } };
 }
 
 module.exports = {
@@ -780,9 +712,7 @@ module.exports = {
     getCheckedPullRequest,
     mergeCheckedPullRequest,
     closeCheckedPullRequest,
-    listCheckedIssues,
     createCheckedIssue,
-    closeCheckedIssue,
     listCheckedComments,
     createCheckedComment
 };

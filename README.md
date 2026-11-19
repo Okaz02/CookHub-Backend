@@ -39,7 +39,7 @@ git の概念をそのまま借りた名前で、これは意図的に残して�
 
 | 層 | 責務 |
 | --- | --- |
-| `db/` | 生の永続化操作のみ。権限チェックもレスポンス整形もしない。`recipeContentDb.js` がバージョン管理するレシピの中身、`recipeDb.js` がそれ以外（レシピの登録・メンバー・いいね・提案・コメント・作ってみた報告）を扱う |
+| `db/` | 生の永続化操作のみ。権限チェックもレスポンス整形もしない。`recipeContentDb.js` がバージョン管理するレシピの中身、`recipeDb.js` がそれ以外（レシピの登録・メンバー・いいね・提案・コメント・Issue）を扱う |
 | `schemas/` | 受け付ける入力の型・必須・上限の定義。ArkType のスキーマだけを置く |
 | `services/` | 権限判定、スキーマによる入力検証、DB行→APIレスポンスへの変換 |
 | `routes/` | HTTPの入出力のみ。`req.account?.user_id` を service に渡すだけ |
@@ -57,8 +57,7 @@ service層の関数名は、内部で権限チェックを行うものだけ `Ch
 | --- | --- |
 | `recipes.visibility` | `public`（公開）/ `private`（非公開） |
 | `recipe_pull_requests.status` | `open`（提案中）/ `merged`（取り込み済み）/ `closed`（見送り） |
-| `recipe_issues.status` | `open`（未対応）/ `closed`（対応済み） |
-| `recipe_issues.saltiness` / `sweetness` | `light`（薄い）/ `right`（ちょうどいい）/ `strong`（濃い） |
+| `recipe_issues.status` | `open` / `closed` |
 | `recipe_tools.kind` | `heat`（熱源）/ `tool`（調理器具） |
 | `recipe_events.kind` | `create`（作成）/ `arrange`（アレンジ）/ `update`（編集）/ `restore`（復元）/ `merge`（提案の取り込み） |
 | `recipe_ingredients.unit` | `api/src/data/units.json` の単位（`g` / `kg` / `大さじ` / `小さじ` / `カップ` / `mL` / `L` / `合` / `個` / `本` / `枚` などの数え方 / `つまみ` / `少々` / `適量` / `適宜`）か `NULL`。`ml` や `cc` は `mL` に読み替える。`少々` / `適量` / `適宜` の `amount` は `NULL` |
@@ -102,7 +101,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 00_reset_tables.sql           既存テーブルを落とす
 01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / account_kitchens / rate_limit_hits
 02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_issues /
-                              recipe_pull_request_issues / recipe_pull_request_comments
+                              recipe_pull_request_comments
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
 98_init_dolt_ignore.sql       履歴対象外のテーブルを dolt_ignore に登録する
 99_dolt_commit.sql            初期スキーマを Dolt にコミットする
@@ -126,7 +125,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 #### 履歴対象外のテーブル
 
 残りのテーブルはすべて `dolt_ignore` に登録してあり、`DOLT_COMMIT('-A')` でもコミットされない。
-いいね・メンバーの追加・提案の作成や見送り・コメント・作ってみた報告・アカウント登録などはコミットを作らない。
+いいね・メンバーの追加・提案の作成や見送り・コメント・Issue・アカウント登録などはコミットを作らない。
 
 | テーブル | 役割 |
 | --- | --- |
@@ -140,8 +139,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
 | `recipe_stars` | いいね。`stars_count` はここから数える |
 | `recipe_pull_requests` | 提案（`source_recipe_id` → `target_recipe_id`） |
-| `recipe_issues` | 「作ってみた」の報告（作った版の `commit_hash`・人数・塩気・甘さ・感想） |
-| `recipe_pull_request_issues` | 提案が根拠にした報告（`pull_request_id` と `issue_id` の組）。提案が取り込まれると報告を閉じる |
+| `recipe_issues` | レシピへの Issue |
 | `recipe_pull_request_comments` | 提案へのコメント |
 | `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
 
@@ -191,7 +189,7 @@ SELECT * FROM dolt_diff('HEAD~1', 'HEAD', 'recipe_ingredients');
 
 一時ブランチは成否にかかわらず削除する。プロセスが途中で落ちて残った `merge-*` ブランチは、
 APIサーバーの起動時に削除する。取り込みが済むとフォークの `base_commit` はマージコミットに進み、
-次の提案にはそれ以降の変更だけが載る。提案が根拠にした作ってみた報告は、マージコミットと同じトランザクションで閉じる。
+次の提案にはそれ以降の変更だけが載る。
 
 ## セットアップ
 
@@ -339,15 +337,13 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | GET | `/api/recipes/:id/port` | 任意 | 任意 `servings` `grams` | 人数・単位を換算した材料（作らずに確かめる） |
 | POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
 | GET | `/api/recipes/:id/pull-requests` | 任意 | なし | そのレシピに届いた提案の一覧 |
-| POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title`、任意 `content` `issue_ids` | 提案の作成（`:id` = 自分のフォーク） |
+| POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | 提案の作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | 提案の詳細と差分（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/merge` | 必須 | 任意 `commit_message` `expected_head` | 提案の取り込み（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/close` | 必須 | なし | 提案を見送る（`:id` = **提案のID**） |
-| GET | `/api/recipes/:id/issues` | 任意 | なし | 作ってみた報告の一覧と今の版の集計 |
-| POST | `/api/recipes/:id/issues` | 必須 | 任意 `saltiness` `sweetness` `content` `servings` `commit` | 作ってみた報告を書く |
-| POST | `/api/recipes/:id/issues/:issueId/close` | 必須 | なし | 報告を対応済みにする |
 | GET | `/api/recipes/:id/pull-request/comments` | 任意 | なし | 提案へのコメントと提案後の更新（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/comments` | 必須 | 必須 `body` | 提案にコメントする（`:id` = **提案のID**） |
+| POST | `/api/recipes/:id/issue/create` | 必須 | 必須 `title` | Issue 作成 |
 
 `Content-Type: application/json` を付けてボディを送る場合、JSONとして壊れていると
 `400` になる（ボディを送らないときはヘッダーごと省略してよい）。
@@ -852,20 +848,17 @@ Dolt にはコミットしない（`dolt_ignore`）。
 （`parent_recipe_id`）が自動的に使われるので、ボディで指定する必要は無い。
 
 必要なもの: **トークン**（`:id` のフォークのオーナーであること）＋ **ボディ**。
-`title` のみ必須項目で、`content` は説明文。`issue_ids` は根拠にする取り込み先の[作ってみた報告](#作ってみた報告issueの形)の
-ID（20件まで）で、提案が取り込まれるとその報告は閉じる。コミットは作らない。
+`title` のみ必須項目で、`content` は説明文。コミットは作らない。
 
 ```json
 {
   "title": "砂糖を減らしたい",
-  "content": "10g だと甘すぎたので 5g にしました",
-  "issue_ids": [3]
+  "content": "10g だと甘すぎたので 5g にしました"
 }
 ```
 
 - `201`: `{ "ok": true, "data": <提案> }`。**この `data.id` が取り込みに使うID**
-- `400`: `title` が無い / フォークではないレシピを指定した / `base_commit` 以降に変えたところが無い（タイトルの変更だけも含む）/
-  `issue_ids` に取り込み先の報告ではないものがある
+- `400`: `title` が無い / フォークではないレシピを指定した / `base_commit` 以降に変えたところが無い（タイトルの変更だけも含む）
 - `401`: トークンが未指定または無効
 - `403`: 指定したレシピが自分のものではない / 取り込み先を閲覧できない
 - `404`: レシピ、または取り込み先が無い
@@ -895,7 +888,6 @@ ID（20件まで）で、提案が取り込まれるとその報告は閉じる�
   「大さじ1 → 15 g」が同じ量か、「150 g → 120 g」でどれだけ減ったかを比べるため
 - `nutrition`: `{ before, after, delta }`。取り込む前と後の[塩分と糖質](#塩分と糖質)と、その差 `{ salt, sugar }`
   （表示する丸めた値どうしの差）。後の値は `changes` を取り込み先の今の中身に当てて計算する。提案中でなければ `null`
-- `issues`: この提案が根拠にした[作ってみた報告](#作ってみた報告issueの形)
 - `source_head`: 提案元の直近のコミット。取り込むときに `expected_head` として送り返す
 - `permissions`: `merge`（取り込み先のオーナーで提案中）、`close`（取り込み先のオーナーか提案者で提案中）、
   `comment`（ログインしている）
@@ -948,64 +940,6 @@ ID（20件まで）で、提案が取り込まれるとその報告は閉じる�
 - `404`: 提案が無い
 - `409`: 既に取り込み済み・見送り済み
 
-### 作ってみた報告（Issue）の形
-
-「作ってみた」の報告は `recipe_issues` に入る。どの版（コミット）で作ってどうだったかを残し、
-次の改良提案の根拠にする。コミットは作らない。
-
-```json
-{
-  "id": 3,
-  "recipe_id": "aB3dE5fG7hJ9",
-  "author": { "user_id": 5, "username": "suzuki", "avatar_url": null },
-  "commit": { "sha": "v1b2...", "message": "レシピを更新: 肉じゃが", "date": "2026-09-23T10:41:58.000Z" },
-  "is_latest": true,
-  "servings": 2,
-  "saltiness": "strong",
-  "sweetness": "right",
-  "content": "しょっぱかった",
-  "status": "open",
-  "created_at": "2026-09-24T09:00:00.000Z",
-  "closed_at": null
-}
-```
-
-- `commit`: 作った版。`message` / `date` は直近100件の履歴にあるときだけ入る
-- `is_latest`: 作った版がレシピの今の版か
-- `saltiness` / `sweetness`: 塩気・甘さ。`light`（薄い）/ `right`（ちょうどいい）/ `strong`（濃い）か `null`
-- `status`: `open`（未対応）/ `closed`（対応済み）。報告を根拠にした提案が取り込まれると `closed` になる
-
-### GET /api/recipes/:id/issues
-
-必要なもの: 閲覧できること。
-
-- `200`: `{ "ok": true, "data": { "issues": [<報告>...], "summary": {...} } }`。`issues` は新しい順。
-  `summary` は今の版の報告の集計 `{ commit, count, saltiness: { light, right, strong }, sweetness: {...} }`
-
-### POST /api/recipes/:id/issues
-
-必要なもの: **トークン**。閲覧できるレシピなら誰でも書ける。
-
-```json
-{ "saltiness": "strong", "sweetness": "right", "content": "しょっぱかった", "servings": 2, "commit": null }
-```
-
-`saltiness` / `sweetness` / `content` のどれか1つは要る。`content` は2000文字まで。`commit` を省略すると今の版になる。
-
-- `201`: 作成された報告
-- `400`: 何も書いていない / 型がスキーマに合わない
-- `401`: トークンが未指定または無効
-- `404`: レシピが無い / `commit` がそのレシピの直近100件の版に無い
-
-### POST /api/recipes/:id/issues/:issueId/close
-
-報告を対応済みにする。書いた人か、レシピを編集できる人（オーナー・編集できる共同編集者）だけができる。
-
-- `200`: 閉じた報告
-- `403`: 書いた人でも編集できる人でもない
-- `404`: 報告がそのレシピに無い
-- `409`: 既に閉じている
-
 ### GET /api/recipes/:id/pull-request/comments
 
 `:id` は**提案のID**。見られる人は提案の詳細と同じ。
@@ -1024,3 +958,41 @@ ID（20件まで）で、提案が取り込まれるとその報告は閉じる�
 - `400`: `body` が空
 - `401`: トークンが未指定または無効
 - `403`: 閲覧できない
+
+### POST /api/recipes/:id/issue/create
+
+`:id` はIssue を立てるレシピのID。閲覧できるレシピなら誰でも立てられる。
+
+必要なもの: **トークン** ＋ **ボディ**。`title` のみ必須項目で、`content` は説明文。
+`status` は常に `open` で作られる。コミットは作らない。
+
+```json
+{
+  "title": "塩の量が書いてない",
+  "content": "手順 2 で入れる塩の量を教えてください"
+}
+```
+
+- `201`: 作成された Issue
+
+```json
+{
+  "ok": true,
+  "data": {
+    "id": 1,
+    "recipe_id": 1,
+    "user_id": 5,
+    "title": "塩の量が書いてない",
+    "content": "手順 2 で入れる塩の量を教えてください",
+    "status": "open",
+    "created_at": "2026-09-23T10:41:58.000Z",
+    "updated_at": "2026-09-23T10:41:58.000Z",
+    "closed_at": null
+  }
+}
+```
+
+- `400`: `title` が無い / `:id` が数値でない
+- `401`: トークンが未指定または無効
+- `403`: 他人の非公開のレシピを指定した
+- `404`: レシピが無い

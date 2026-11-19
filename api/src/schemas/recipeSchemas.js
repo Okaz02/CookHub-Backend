@@ -135,24 +135,15 @@ const userSearchSchema = type({
     limit: type('string | number').pipe(toNumber).to('1 <= number.integer <= 50').default(20)
 });
 
-// issue_ids: reports on the original recipe that this proposal answers.
 const pullRequestSchema = type({
     title: requiredText(255),
-    content: optionalText(),
-    issue_ids: requiredId().array().atMostLength(20).default(() => [])
+    content: optionalText()
 });
 
-const taste = () => type("'light' | 'right' | 'strong' | null").default(null);
-
-// commit: the version that was cooked, the latest when omitted.
 const issueSchema = type({
-    commit: type('string | null').pipe(trimToNull).to(type(/^[0-9a-zA-Z]{1,64}$/).or('null')).default(null),
-    servings: servings().default(null),
-    saltiness: taste(),
-    sweetness: taste(),
-    content: optionalText(2000)
-}).narrow((issue, ctx) => issue.saltiness !== null || issue.sweetness !== null
-    || issue.content !== null || ctx.mustBe('a report with a taste or a comment'));
+    title: requiredText(255),
+    content: optionalText()
+});
 
 const commentSchema = type({
     body: requiredText(2000)
@@ -190,10 +181,6 @@ const commitParamsSchema = recipeParamsSchema.merge({
     commitId: type(/^[0-9a-zA-Z]{1,64}$/)
 });
 
-const issueParamsSchema = recipeParamsSchema.merge({
-    issueId: requiredId()
-});
-
 const collaboratorParamsSchema = recipeParamsSchema.merge({
     userId: requiredId()
 });
@@ -217,6 +204,5 @@ module.exports = {
     recipeParamsSchema,
     pullRequestParamsSchema,
     commitParamsSchema,
-    issueParamsSchema,
     collaboratorParamsSchema
 };

@@ -71,30 +71,18 @@ CREATE TABLE recipe_events (
     KEY idx_recipe_events_created_at (created_at)
 );
 
--- 「作ってみた」reports. commit_hash is the version that was cooked; saltiness and sweetness
--- are how it tasted, so a proposal can point at them.
 CREATE TABLE recipe_issues (
-    id          INT                              NOT NULL AUTO_INCREMENT,
-    recipe_id   INT                              NOT NULL,
-    user_id     INT                              NOT NULL,
-    commit_hash VARCHAR(64)                      NULL,
-    servings    INT                              NULL,
-    saltiness   ENUM('light', 'right', 'strong') NULL,
-    sweetness   ENUM('light', 'right', 'strong') NULL,
-    content     TEXT                             NULL,
-    status      ENUM('open', 'closed')           NOT NULL DEFAULT 'open',
-    created_at  TIMESTAMP                        NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    closed_at   TIMESTAMP                        NULL,
+    id         INT                       NOT NULL AUTO_INCREMENT,
+    recipe_id  INT                       NOT NULL,
+    user_id    INT                       NOT NULL,
+    title      VARCHAR(255)              NOT NULL,
+    content    TEXT                      NULL,
+    status     ENUM('open', 'closed')    NOT NULL DEFAULT 'open',
+    created_at TIMESTAMP                 NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP                 NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    closed_at  TIMESTAMP                 NULL,
     PRIMARY KEY (id),
     KEY idx_recipe_issues_recipe_id (recipe_id)
-);
-
--- Reports a proposal answers; merging the proposal closes them.
-CREATE TABLE recipe_pull_request_issues (
-    pull_request_id INT NOT NULL,
-    issue_id        INT NOT NULL,
-    PRIMARY KEY (pull_request_id, issue_id),
-    KEY idx_recipe_pull_request_issues_issue_id (issue_id)
 );
 
 -- The conversation on a proposal, such as "I'll take it if you change this part".

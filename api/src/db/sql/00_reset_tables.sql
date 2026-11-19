@@ -10,7 +10,6 @@ DROP TABLE IF EXISTS setup_tags;
 DROP TABLE IF EXISTS recipe_collaborators;
 DROP TABLE IF EXISTS recipe_stars;
 DROP TABLE IF EXISTS recipe_pull_request_comments;
-DROP TABLE IF EXISTS recipe_pull_request_issues;
 DROP TABLE IF EXISTS recipe_issues;
 DROP TABLE IF EXISTS recipe_events;
 DROP TABLE IF EXISTS recipe_pull_requests;
