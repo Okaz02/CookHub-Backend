@@ -49,7 +49,6 @@ CREATE TABLE account_kitchens (
     user_id      INT          NOT NULL,
     name         VARCHAR(50)  NOT NULL,
     servings     INT          NULL,
-    heat_sources JSON         NOT NULL,
     tools        JSON         NOT NULL,
     created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

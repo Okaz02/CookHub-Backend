@@ -11,7 +11,8 @@ CREATE TABLE recipe_contents (
     PRIMARY KEY (recipe_id)
 );
 
--- kind: heat = heat sources the recipe works with (IH, gas, ...), tool = equipment it needs.
+-- The equipment (器具) the recipe needs. kind is always 'tool' now; 'heat' rows only exist in
+-- versions saved before heat sources were folded into tools.
 CREATE TABLE recipe_tools (
     recipe_id INT                    NOT NULL,
     kind      ENUM('heat', 'tool')   NOT NULL,
