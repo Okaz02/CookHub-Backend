@@ -116,7 +116,7 @@ function sameSet(a, b) {
     return a.length === b.length && a.every((item) => b.includes(item));
 }
 
-// A fork that changes servings, heat sources or tools is labelled a "port"; anything else is an arrangement.
+// A fork that changes servings or tools is labelled a "port"; anything else is an arrangement.
 function toVariant(row, setup, parentRow, parentSetup) {
     if (row.parent_recipe_id == null) {
         return 'original';
@@ -125,12 +125,11 @@ function toVariant(row, setup, parentRow, parentSetup) {
         return 'arrange';
     }
     const changed = row.servings !== parentRow.servings
-        || !sameSet(setup.heat_sources, parentSetup.heat_sources)
         || !sameSet(setup.tools, parentSetup.tools);
     return changed ? 'port' : 'arrange';
 }
 
-const NO_SETUP = { heat_sources: [], tools: [] };
+const NO_SETUP = { tools: [] };
 
 async function requireRecipe(recipeId, viewerId, permission, action) {
     const row = await requireVisibleRow(recipeId, viewerId);
@@ -163,7 +162,6 @@ async function getRecipeDetail(recipeId, viewerId = null) {
 
     return {
         ...toRecipe(detail, viewerId),
-        heat_sources: detail.heat_sources,
         tools: detail.tools,
         ingredients: numbers.describeIngredients(detail.ingredients),
         nutrition: numbers.nutritionFor(detail),
@@ -263,10 +261,10 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     if (!snapshot) {
         throw httpError(404, 'その時点のレシピが見つかりません');
     }
-    const { title, description, thumbnail, servings, heat_sources, tools, ingredients, steps } = snapshot;
+    const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
 
     return applyUpdate(
-        userId, recipeId, { title, description, thumbnail, servings, heat_sources, tools, ingredients, steps, commit_message },
+        userId, recipeId, { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
         (recipe) => `以前の作り方に戻す: ${recipe.title}（${commitId.slice(0, 7)}）`,
         'restore'
     );
@@ -283,16 +281,16 @@ async function listPopularRecipes(viewerId = null) {
 }
 
 async function searchRecipes(query, viewerId = null) {
-    const { q, heat, tools, servings, limit } = v.parse(searchQuerySchema, query ?? {});
+    const { q, tools, servings, limit } = v.parse(searchQuerySchema, query ?? {});
     return toRecipeList(
-        await recipeDb.searchRecipes({ q, heat, tools, servings: servings ?? null }, viewerId, limit),
+        await recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, limit),
         viewerId
     );
 }
 
 async function listSetupTags(query) {
-    const { kind, q, limit } = v.parse(setupTagQuerySchema, query ?? {});
-    return { ok: true, data: await setupTagDb.listSetupTags(kind, q, limit) };
+    const { q, limit } = v.parse(setupTagQuerySchema, query ?? {});
+    return { ok: true, data: await setupTagDb.listSetupTags(q, limit) };
 }
 
 async function listIngredients(query) {

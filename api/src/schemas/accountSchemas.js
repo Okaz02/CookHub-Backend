@@ -41,7 +41,6 @@ const setupList = (maxItems) => v.optional(
 const kitchenSchema = v.object({
     name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(50)),
     servings: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(99))), null),
-    heat_sources: setupList(10),
     tools: setupList(30)
 });
 

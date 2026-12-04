@@ -149,8 +149,7 @@ function toKitchen(row) {
         id: row.id,
         name: row.name,
         servings: row.servings,
-        heat_sources: parse(row.heat_sources),
-        tools: parse(row.tools)
+        tools: [...new Set(parse(row.tools))]
     };
 }
 
@@ -164,20 +163,20 @@ async function countKitchens(userId) {
     return Number(rows[0].count);
 }
 
-async function createKitchen(userId, { name, servings, heat_sources, tools }) {
+async function createKitchen(userId, { name, servings, tools }) {
     const [result] = await pool.query(
-        'INSERT INTO account_kitchens (user_id, name, servings, heat_sources, tools) VALUES (?, ?, ?, ?, ?)',
-        [userId, name, servings, JSON.stringify(heat_sources), JSON.stringify(tools)]
+        'INSERT INTO account_kitchens (user_id, name, servings, tools) VALUES (?, ?, ?, ?)',
+        [userId, name, servings, JSON.stringify(tools)]
     );
     const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE id = ?', [result.insertId]);
     return toKitchen(rows[0]);
 }
 
-async function updateKitchen(userId, kitchenId, { name, servings, heat_sources, tools }) {
+async function updateKitchen(userId, kitchenId, { name, servings, tools }) {
     const [result] = await pool.query(
-        `UPDATE account_kitchens SET name = ?, servings = ?, heat_sources = ?, tools = ?
+        `UPDATE account_kitchens SET name = ?, servings = ?, tools = ?
          WHERE id = ? AND user_id = ?`,
-        [name, servings, JSON.stringify(heat_sources), JSON.stringify(tools), kitchenId, userId]
+        [name, servings, JSON.stringify(tools), kitchenId, userId]
     );
     if (result.affectedRows === 0) {
         return null;

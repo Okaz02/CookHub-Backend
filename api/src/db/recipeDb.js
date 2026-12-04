@@ -79,9 +79,8 @@ function escapeLike(value) {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-// heat: works with any of these heat sources.
 // tools: lists tools, all of them in this set; recipes with no tools listed are left out (empty = no filter).
-async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limit) {
+async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
 
@@ -90,10 +89,6 @@ async function searchRecipes({ q, heat, tools, servings = null }, viewerId, limi
         conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
             OR EXISTS (SELECT 1 FROM recipe_ingredients i WHERE i.recipe_id = r.recipe_id AND i.name LIKE ?))`);
         params.push(pattern, pattern, pattern, pattern);
-    }
-    if (heat.length > 0) {
-        conditions.push("EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'heat' AND t.name IN (?))");
-        params.push(heat);
     }
     if (tools.length > 0) {
         conditions.push("EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");

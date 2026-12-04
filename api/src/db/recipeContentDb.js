@@ -13,13 +13,12 @@ const LINE_TABLES = {
 
 const VERSIONED_TABLES = ['recipe_contents', 'recipe_tools', 'recipe_ingredients', 'recipe_steps'];
 
-// API field per recipe_tools.kind.
-const TOOL_KINDS = { heat: 'heat_sources', tool: 'tools' };
+// Heat sources were folded into tools; versions saved before that still hold 'heat' rows,
+// which read as tools too.
+const TOOL_KIND = 'tool';
 
-function splitTools(rows) {
-    const split = { heat_sources: [], tools: [] };
-    rows.forEach((row) => split[TOOL_KINDS[row.kind]].push(row.name));
-    return split;
+function toTools(rows) {
+    return { tools: [...new Set(rows.map((row) => row.name))] };
 }
 
 const LINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -56,7 +55,7 @@ async function readContent(executor, recipeId, commitHash = null) {
         )
     ]);
 
-    return { ...info[0], ...splitTools(tools), ingredients, steps };
+    return { ...info[0], ...toTools(tools), ingredients, steps };
 }
 
 async function listToolsByRecipeIds(recipeIds) {
@@ -69,7 +68,7 @@ async function listToolsByRecipeIds(recipeIds) {
     );
     const rowsById = new Map(recipeIds.map((id) => [id, []]));
     rows.forEach((row) => rowsById.get(row.recipe_id).push(row));
-    return new Map(recipeIds.map((id) => [id, splitTools(rowsById.get(id))]));
+    return new Map(recipeIds.map((id) => [id, toTools(rowsById.get(id))]));
 }
 
 function assignLineIds(rows) {
@@ -104,19 +103,20 @@ async function writeLines(connection, recipeId, { table, columns }, rows) {
     }
 }
 
-async function writeTools(connection, recipeId, kind, values) {
+// Rows of any kind not in the list are removed, so leftover 'heat' rows go on the next save.
+async function writeTools(connection, recipeId, values) {
     const names = [...new Set(values)];
     if (names.length > 0) {
         await connection.query(
-            'DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ? AND name NOT IN (?)',
-            [recipeId, kind, names]
+            "DELETE FROM recipe_tools WHERE recipe_id = ? AND (kind <> ? OR name NOT IN (?))",
+            [recipeId, TOOL_KIND, names]
         );
         await connection.query(
             'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES ?',
-            [names.map((name) => [recipeId, kind, name])]
+            [names.map((name) => [recipeId, TOOL_KIND, name])]
         );
     } else {
-        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ?', [recipeId, kind]);
+        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ?', [recipeId]);
     }
 }
 
@@ -128,10 +128,8 @@ async function writeContent(connection, recipeId, content) {
          ON DUPLICATE KEY UPDATE ${INFO_COLUMNS.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
         [recipeId, ...INFO_COLUMNS.map((column) => content[column] ?? null)]
     );
-    for (const [kind, field] of Object.entries(TOOL_KINDS)) {
-        if (content[field]) {
-            await writeTools(connection, recipeId, kind, content[field]);
-        }
+    if (content.tools) {
+        await writeTools(connection, recipeId, content.tools);
     }
     for (const [key, spec] of Object.entries(LINE_TABLES)) {
         if (content[key]) {
@@ -306,14 +304,12 @@ async function applyChanges(connection, recipeId, changes) {
     }
     for (const row of changes.tools) {
         if (row.diff_type === 'removed') {
-            await connection.query(
-                'DELETE FROM recipe_tools WHERE recipe_id = ? AND kind = ? AND name = ?',
-                [recipeId, row.from_kind, row.from_name]
-            );
+            await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name = ?', [recipeId, row.from_name]);
         } else if (row.diff_type === 'added') {
+            // A proposal made before the merge may still add a 'heat' row; it lands as a tool.
             await connection.query(
                 'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES (?, ?, ?)',
-                [recipeId, row.to_kind, row.to_name]
+                [recipeId, TOOL_KIND, row.to_name]
             );
         }
     }

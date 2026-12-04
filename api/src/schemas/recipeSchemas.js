@@ -94,7 +94,6 @@ const recipeFields = {
     description: optionalText(),
     thumbnail: optionalUrl(512),
     servings: servings(),
-    heat_sources: v.optional(textList(10)),
     tools: v.optional(textList(30)),
     ingredients: v.optional(v.array(ingredientSchema)),
     steps: v.optional(v.array(stepSchema)),
@@ -151,19 +150,19 @@ const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)
 const searchQuerySchema = v.pipe(
     v.object({
         q: queryText(),
-        heat: csv(),
         tools: csv(),
         servings: queryNumber(99),
         limit: queryNumber(100, 50)
     }),
     v.check(
-        (query) => query.q !== '' || query.heat.length > 0 || query.tools.length > 0 || query.servings !== undefined,
+        (query) => query.q !== '' || query.tools.length > 0 || query.servings !== undefined,
         'a search with a keyword or a filter'
     )
 );
 
+// kind is still accepted from older clients; every tag is a tool now.
 const setupTagQuerySchema = v.object({
-    kind: v.picklist(['heat', 'tool']),
+    kind: v.optional(v.picklist(['heat', 'tool'])),
     q: queryText(),
     limit: queryNumber(50, 20)
 });
