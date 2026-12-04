@@ -9,11 +9,11 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
-    "arktype": "^2.2.3",
     "bcryptjs": "^3.0.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "mysql2": "^3.15.3"
+    "mysql2": "^3.15.3",
+    "valibot": "^1.6.0"
   }
 }

@@ -1,3 +1,4 @@
+const v = require('valibot');
 const { pool } = require('../db/pool');
 const recipeDb = require('../db/recipeDb');
 const recipeContentDb = require('../db/recipeContentDb');
@@ -182,7 +183,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
 }
 
 async function createRecipe(ownerId, payload) {
-    const { commit_message, ...recipe } = createRecipeSchema.assert(payload ?? {});
+    const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
     const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
@@ -195,7 +196,7 @@ function portNote(from, to, grams) {
 
 async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const parent = await requireViewable(recipeId, userId);
-    const input = forkSchema.assert(payload ?? {});
+    const input = v.parse(forkSchema, payload ?? {});
     const visibility = parent.visibility === 'private' ? 'private' : input.visibility;
 
     let port = {};
@@ -214,7 +215,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
 // What a port would look like, without making it.
 async function previewCheckedPort(recipeId, query, viewerId = null) {
     await requireViewable(recipeId, viewerId);
-    const options = portQuerySchema.assert(query ?? {});
+    const options = v.parse(portQuerySchema, query ?? {});
     const content = await recipeContentDb.readContent(pool, recipeId);
     const ported = numbers.portContent(content, options);
     return {
@@ -230,7 +231,7 @@ async function previewCheckedPort(recipeId, query, viewerId = null) {
 
 async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind = 'update') {
     const existing = await recipeDb.getRecipeDetail(recipeId);
-    const { commit_message, ...recipe } = updateRecipeSchema.assert({
+    const { commit_message, ...recipe } = v.parse(updateRecipeSchema, {
         title: existing.title,
         description: existing.description,
         thumbnail: existing.thumbnail,
@@ -255,7 +256,7 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     await requireEditable(recipeId, userId, '復元');
-    const { commit_message } = commitMessageSchema.assert(payload ?? {});
+    const { commit_message } = v.parse(commitMessageSchema, payload ?? {});
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
     const snapshot = commitRow ? await recipeContentDb.readContent(pool, recipeId, commitId) : null;
@@ -282,7 +283,7 @@ async function listPopularRecipes(viewerId = null) {
 }
 
 async function searchRecipes(query, viewerId = null) {
-    const { q, heat, tools, servings, limit } = searchQuerySchema.assert(query ?? {});
+    const { q, heat, tools, servings, limit } = v.parse(searchQuerySchema, query ?? {});
     return toRecipeList(
         await recipeDb.searchRecipes({ q, heat, tools, servings: servings ?? null }, viewerId, limit),
         viewerId
@@ -290,12 +291,12 @@ async function searchRecipes(query, viewerId = null) {
 }
 
 async function listSetupTags(query) {
-    const { kind, q, limit } = setupTagQuerySchema.assert(query ?? {});
+    const { kind, q, limit } = v.parse(setupTagQuerySchema, query ?? {});
     return { ok: true, data: await setupTagDb.listSetupTags(kind, q, limit) };
 }
 
 async function listIngredients(query) {
-    const { q, limit } = ingredientQuerySchema.assert(query ?? {});
+    const { q, limit } = v.parse(ingredientQuerySchema, query ?? {});
     const used = await ingredientDb.listUsedNames(q, limit);
     const counts = new Map(used.map((item) => [item.name, item.count]));
     const names = [...new Set([...searchFoodNames(q), ...used.map((item) => item.name)])];
@@ -364,7 +365,7 @@ async function listCheckedCollaborators(recipeId, viewerId = null) {
 
 async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     const recipe = await requireAdmin(recipeId, userId, 'メンバーを追加');
-    const { username, role } = collaboratorSchema.assert(payload ?? {});
+    const { username, role } = v.parse(collaboratorSchema, payload ?? {});
 
     const account = await accountDb.getAccountByUsername(username);
     if (!account) {
@@ -387,7 +388,7 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
 
 async function setCheckedCollaboratorRole(userId, recipeId, collaboratorId, payload = {}) {
     await requireAdmin(recipeId, userId, 'メンバーを変更');
-    const { role } = collaboratorRoleSchema.assert(payload ?? {});
+    const { role } = v.parse(collaboratorRoleSchema, payload ?? {});
     if (!await recipeDb.setCollaboratorRole(recipeId, collaboratorId, role)) {
         throw httpError(404, 'メンバーが見つかりません');
     }
@@ -539,7 +540,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
 
-    const input = pullRequestSchema.assert(payload ?? {});
+    const input = v.parse(pullRequestSchema, payload ?? {});
     const pullRequest = await recipeDb.createPullRequest(recipeId, source.parent_recipe_id, userId, input);
     return { ok: true, data: toPullRequest(pullRequest, userId) };
 }
@@ -630,12 +631,12 @@ async function listCheckedComments(prId, viewerId = null) {
 
 async function createCheckedComment(userId, prId, payload = {}) {
     const { pullRequest } = await requireViewablePullRequest(prId, userId);
-    const { body } = commentSchema.assert(payload ?? {});
+    const { body } = v.parse(commentSchema, payload ?? {});
     return { ok: true, data: toComment(await recipeDb.createComment(pullRequest.id, userId, body)) };
 }
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
-    const { commit_message, expected_head } = mergeSchema.assert(payload ?? {});
+    const { commit_message, expected_head } = v.parse(mergeSchema, payload ?? {});
     const pullRequest = await requirePullRequest(prId);
     await requireAdmin(pullRequest.target_recipe_id, userId, 'マージ');
     if (pullRequest.status !== 'open') {
@@ -675,7 +676,7 @@ async function closeCheckedPullRequest(userId, prId) {
 
 async function createCheckedIssue(userId, recipeId, payload = {}) {
     const recipe = await requireViewable(recipeId, userId);
-    const input = issueSchema.assert(payload ?? {});
+    const input = v.parse(issueSchema, payload ?? {});
     const issue = await recipeDb.createIssue(recipeId, userId, input);
     return { ok: true, data: { ...issue, recipe_id: recipe.public_id } };
 }

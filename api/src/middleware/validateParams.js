@@ -1,14 +1,14 @@
-const { ArkErrors } = require('arktype');
+const v = require('valibot');
 
 function validateParams(schema) {
     return (req, res, next) => {
-        const params = schema(req.params);
-        if (params instanceof ArkErrors) {
-            next(params);
+        const result = v.safeParse(schema, req.params);
+        if (!result.success) {
+            next(new v.ValiError(result.issues));
             return;
         }
 
-        req.params = params;
+        req.params = result.output;
         next();
     };
 }

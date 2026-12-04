@@ -19,7 +19,7 @@ cookhub/
         ├── config.js         # 環境変数の読み込み
         ├── routes/           # HTTPルーティング
         ├── middleware/       # 認証・回数制限・パラメータ検証・非同期ラッパー
-        ├── schemas/          # ArkType による入力スキーマ（型・必須・上限の定義）
+        ├── schemas/          # Valibot による入力スキーマ（型・必須・上限の定義）
         ├── services/         # ビジネスロジック（権限判定・レスポンス整形）
         ├── clients/          # Dolt のコミット操作（doltClient）・画像の保存先（objectStorage）
         └── db/               # Dolt への接続・クエリ・スキーマ定義
@@ -40,7 +40,7 @@ git の概念をそのまま借りた名前で、これは意図的に残して�
 | 層 | 責務 |
 | --- | --- |
 | `db/` | 生の永続化操作のみ。権限チェックもレスポンス整形もしない。`recipeContentDb.js` がバージョン管理するレシピの中身、`recipeDb.js` がそれ以外（レシピの登録・メンバー・いいね・提案・コメント・Issue）を扱う |
-| `schemas/` | 受け付ける入力の型・必須・上限の定義。ArkType のスキーマだけを置く |
+| `schemas/` | 受け付ける入力の型・必須・上限の定義。Valibot のスキーマだけを置く |
 | `services/` | 権限判定、スキーマによる入力検証、DB行→APIレスポンスへの変換 |
 | `routes/` | HTTPの入出力のみ。`req.account?.user_id` を service に渡すだけ |
 
@@ -68,7 +68,7 @@ service層の関数名は、内部で権限チェックを行うものだけ `Ch
 
 ### 入力の検証
 
-外から来る値はすべて `api/src/schemas/` の ArkType スキーマを通してから処理に入る。スキーマは
+外から来る値はすべて `api/src/schemas/` の Valibot スキーマを通してから処理に入る。スキーマは
 DBの列定義（型・NOT NULL・`VARCHAR` の長さ）をそのまま写したもので、既定値の補完も兼ねる。
 db層はこのスキーマを通った値しか受け取らないので、型の整形や既定値の補完をしない。
 

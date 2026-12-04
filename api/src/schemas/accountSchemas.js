@@ -1,45 +1,55 @@
-const { type } = require('arktype');
+const v = require('valibot');
 
-const usernameSchema = type('string.trim').to(
-    type('1 <= string <= 255').and(/^[^<>\u0000-\u001f\u007f]+$/)
+const usernameSchema = v.pipe(
+    v.string(),
+    v.trim(),
+    v.minLength(1),
+    v.maxLength(255),
+    v.regex(/^[^<>\u0000-\u001f\u007f]+$/, 'no "<", ">" or control characters')
 );
 
-const registerSchema = type({
+const registerSchema = v.object({
     username: usernameSchema,
-    email: type('string.email <= 255'),
+    email: v.pipe(v.string(), v.maxLength(255), v.email()),
     // bcrypt ignores bytes past 72.
-    password: type('8 <= string <= 72')
+    password: v.pipe(v.string(), v.minLength(8), v.maxLength(72))
 });
 
-const loginSchema = type({
-    username: type('string.trim').to('1 <= string <= 255'),
-    password: type('1 <= string <= 72')
+const loginSchema = v.object({
+    username: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(255)),
+    password: v.pipe(v.string(), v.minLength(1), v.maxLength(72))
 });
 
 const blankToNull = (value) => (typeof value === 'string' && value.trim() === '' ? null : value?.trim() ?? null);
 
-const profileUpdateSchema = type({
-    'avatar_url?': type('string | null')
-        .pipe(blankToNull)
-        .to('string <= 512 | null')
-        .narrow((value, ctx) => value === null || /^https?:\/\//i.test(value) || ctx.mustBe('an http(s) URL')),
-    'bio?': type('string | null').pipe(blankToNull).to('string <= 300 | null')
+const profileUpdateSchema = v.object({
+    avatar_url: v.optional(
+        v.pipe(
+            v.nullable(v.string()),
+            v.transform(blankToNull),
+            v.nullable(v.pipe(v.string(), v.maxLength(512), v.regex(/^https?:\/\//i, 'an http(s) URL')))
+        )
+    ),
+    bio: v.optional(v.pipe(v.nullable(v.string()), v.transform(blankToNull), v.nullable(v.pipe(v.string(), v.maxLength(300)))))
 });
 
-const setupList = (maxItems) => type('string.trim').to('1 <= string <= 100').array().atMostLength(maxItems).default(() => []);
+const setupList = (maxItems) => v.optional(
+    v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100))), v.maxLength(maxItems)),
+    () => []
+);
 
-const kitchenSchema = type({
-    name: type('string.trim').to('1 <= string <= 50'),
-    servings: type('number.integer | null').to('1 <= number <= 99 | null').default(null),
+const kitchenSchema = v.object({
+    name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(50)),
+    servings: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(99))), null),
     heat_sources: setupList(10),
     tools: setupList(30)
 });
 
-const kitchenParamsSchema = type({
-    kitchenId: type('string').pipe((value, ctx) => (/^\d+$/.test(value) ? Number(value) : ctx.error('an id'))).to('number.integer >= 1')
+const kitchenParamsSchema = v.object({
+    kitchenId: v.pipe(v.string(), v.regex(/^\d+$/, 'an id'), v.transform(Number), v.integer(), v.minValue(1))
 });
 
-const accessTokenSchema = type(/^[0-9a-f]{40}$/);
+const accessTokenSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/));
 
 module.exports = {
     registerSchema,

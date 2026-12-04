@@ -1,4 +1,4 @@
-const { ArkErrors } = require('arktype');
+const v = require('valibot');
 const { getAccountBySession } = require('../services/accountService');
 const { accessTokenSchema } = require('../schemas/accountSchemas');
 const { httpError } = require('../utils/httpError');
@@ -15,8 +15,8 @@ function extractCredential(req) {
 }
 
 async function authenticate(req, credential, next) {
-    const token = accessTokenSchema(credential.token);
-    if (token instanceof ArkErrors) {
+    const { success, output: token } = v.safeParse(accessTokenSchema, credential.token);
+    if (!success) {
         next(httpError(401, 'トークンが無効です'));
         return;
     }

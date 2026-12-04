@@ -1,9 +1,7 @@
 require('dotenv').config();
-// Must load before arktype. Updates validate DB rows merged with input, so extra columns are dropped.
-require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const express = require('express');
 const cors = require('cors');
-const { ArkErrors } = require('arktype');
+const v = require('valibot');
 
 const config = require('./config');
 const accountRoutes = require('./routes/accountRoutes');
@@ -25,16 +23,20 @@ app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
 app.use('/api/users', userRoutes);
 
-// .assert() wraps ArkErrors in a TraversalError.
-function toSchemaIssues(error) {
-    return error instanceof ArkErrors ? error : error?.arkErrors;
+// "ingredients.0.unit: a unit from the list", one line per problem.
+function summarizeIssues(issues) {
+    return issues
+        .map((issue) => {
+            const path = v.getDotPath(issue);
+            return path ? `${path}: ${issue.message}` : issue.message;
+        })
+        .join('\n');
 }
 
 // eslint-disable-next-line no-unused-vars
 app.use((error, req, res, next) => {
-    const issues = toSchemaIssues(error);
-    if (issues) {
-        res.status(400).json({ error: issues.summary });
+    if (v.isValiError(error)) {
+        res.status(400).json({ error: summarizeIssues(error.issues) });
         return;
     }
 

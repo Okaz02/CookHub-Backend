@@ -1,3 +1,4 @@
+const v = require('valibot');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const {
@@ -46,7 +47,7 @@ async function issueAccessToken(account) {
 }
 
 async function registerAccount(payload) {
-    const { username, email, password } = registerSchema.assert(payload);
+    const { username, email, password } = v.parse(registerSchema, payload);
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
@@ -65,7 +66,7 @@ async function registerAccount(payload) {
 }
 
 async function loginAccount(payload) {
-    const { username, password } = loginSchema.assert(payload);
+    const { username, password } = v.parse(loginSchema, payload);
 
     const credentials = await getAccountCredentialsByUsername(username);
     const passwordMatched = await bcrypt.compare(password, credentials?.password_hash ?? DUMMY_PASSWORD_HASH);
@@ -121,7 +122,7 @@ async function getProfile(username, viewerId = null) {
 }
 
 async function updateProfile(userId, payload) {
-    return { ok: true, data: await updateProfileFields(userId, profileUpdateSchema.assert(payload ?? {})) };
+    return { ok: true, data: await updateProfileFields(userId, v.parse(profileUpdateSchema, payload ?? {})) };
 }
 
 async function listConnections(username, direction) {
@@ -146,7 +147,7 @@ async function listMyKitchens(userId) {
 }
 
 async function addKitchen(userId, payload) {
-    const kitchen = kitchenSchema.assert(payload ?? {});
+    const kitchen = v.parse(kitchenSchema, payload ?? {});
     if (await countKitchens(userId) >= MAX_KITCHENS) {
         throw httpError(409, `キッチンは${MAX_KITCHENS}つまで登録できます`);
     }
@@ -156,7 +157,7 @@ async function addKitchen(userId, payload) {
 }
 
 async function editKitchen(userId, kitchenId, payload) {
-    const kitchen = kitchenSchema.assert(payload ?? {});
+    const kitchen = v.parse(kitchenSchema, payload ?? {});
     const updated = await updateKitchen(userId, kitchenId, kitchen);
     if (!updated) {
         throw httpError(404, 'キッチンが見つかりません');
@@ -173,7 +174,7 @@ async function removeKitchen(userId, kitchenId) {
 }
 
 async function searchUsers(query) {
-    const { q, limit } = userSearchSchema.assert(query ?? {});
+    const { q, limit } = v.parse(userSearchSchema, query ?? {});
     return { ok: true, data: await searchAccounts(q, limit) };
 }
 
