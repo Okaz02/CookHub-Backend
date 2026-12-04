@@ -1,6 +1,6 @@
 const v = require('valibot');
 const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
-const { normalizeUnit, isKnownUnit } = require('../services/foodTable');
+const { normalizeUnit } = require('../services/foodTable');
 
 // "少々" and "適量" are amounts in themselves.
 const WORD_UNITS = new Set(['少々', '適量', '適宜']);
@@ -45,12 +45,13 @@ const lineId = () => v.optional(v.nullable(v.string()), null);
 
 const visibility = () => v.picklist(['public', 'private']);
 
-// Units come from a fixed list so amounts can be compared and converted; "ml" and "cc" read as "mL".
+// "ml" and "cc" read as "mL". A unit outside the list ("1〜2個") is kept as written; it is only
+// left out of conversions and 塩分・糖質.
 const unit = () => v.optional(
     v.pipe(
         v.nullable(v.string()),
         v.transform(normalizeUnit),
-        v.check((value) => value === null || isKnownUnit(value), 'a unit from the list')
+        v.nullable(v.pipe(v.string(), v.maxLength(50)))
     ),
     null
 );
