@@ -17,7 +17,6 @@ const {
     listFollowers,
     searchAccounts,
     listKitchens,
-    countKitchens,
     createKitchen,
     updateKitchen,
     deleteKitchen
@@ -140,17 +139,12 @@ async function followAccount(userId, username, following) {
     return { ok: true, data: { following } };
 }
 
-const MAX_KITCHENS = 5;
-
 async function listMyKitchens(userId) {
     return { ok: true, data: await listKitchens(userId) };
 }
 
 async function addKitchen(userId, payload) {
     const kitchen = v.parse(kitchenSchema, payload ?? {});
-    if (await countKitchens(userId) >= MAX_KITCHENS) {
-        throw httpError(409, `キッチンは${MAX_KITCHENS}つまで登録できます`);
-    }
     const created = await createKitchen(userId, kitchen);
     await setupTagDb.registerSetupTags(kitchen);
     return { ok: true, data: created };

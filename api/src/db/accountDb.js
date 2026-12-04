@@ -158,11 +158,6 @@ async function listKitchens(userId) {
     return rows.map(toKitchen);
 }
 
-async function countKitchens(userId) {
-    const [rows] = await pool.query('SELECT COUNT(*) AS count FROM account_kitchens WHERE user_id = ?', [userId]);
-    return Number(rows[0].count);
-}
-
 async function createKitchen(userId, { name, servings, tools }) {
     const [result] = await pool.query(
         'INSERT INTO account_kitchens (user_id, name, servings, tools) VALUES (?, ?, ?, ?)',
@@ -221,7 +216,6 @@ module.exports = {
     listFollowing,
     listFollowers,
     listKitchens,
-    countKitchens,
     createKitchen,
     updateKitchen,
     deleteKitchen,

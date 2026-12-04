@@ -305,7 +305,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | PATCH | `/api/users/me` | 必須 | 必須 `avatar_url` | アイコン画像の変更 |
 | GET | `/api/users?q=&limit=` | 不要 | なし | ユーザー名で検索 |
 | GET | `/api/users/me/kitchens` | 必須 | なし | 自分のマイキッチン一覧 |
-| POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録（5つまで） |
+| POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録 |
 | PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |
 | DELETE | `/api/users/me/kitchens/:kitchenId` | 必須 | なし | マイキッチンを削除 |
 | GET | `/api/users/:username` | 任意 | なし | プロフィールと集計値 |
