@@ -720,10 +720,11 @@ async function getCheckedPullRequest(prId, viewerId = null) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
-    const [before, changes, sourceCommits] = await Promise.all([
+    const [before, changes, sourceCommits, thread] = await Promise.all([
         recipeContentDb.readContent(pool, target.recipe_id),
         isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
-        recipeContentDb.listCommits(source.recipe_id, 1)
+        recipeContentDb.listCommits(source.recipe_id, 1),
+        buildProposalThread(pullRequest, source)
     ]);
     const [proposal] = await withProposerStats([toPullRequest(pullRequest, viewerId)]);
 
@@ -735,6 +736,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
             changes: toChangeSections(changes),
             nutrition: numbers.proposalNumbers(before, changes),
             source_head: sourceCommits[0]?.commit_hash ?? null,
+            thread,
             permissions: {
                 merge: isOpen && isTargetOwner,
                 close: isOpen && (isTargetOwner || isProposer),
@@ -753,20 +755,26 @@ function toComment(row) {
     };
 }
 
-// Comments, and the proposer's edits to the arrangement since the proposal was sent, so
-// "change this part" and the change that answered it read as one conversation.
-async function listCheckedComments(prId, viewerId = null) {
-    const { pullRequest, source } = await requireViewablePullRequest(prId, viewerId);
-    const [rows, commits] = await Promise.all([
+// Comments, and the proposer's edits to the arrangement since the proposal was sent, in time order,
+// so "change this part" and the change that answered it read as one conversation.
+async function buildProposalThread(pullRequest, source) {
+    const [commentRows, commitRows] = await Promise.all([
         recipeDb.listComments(pullRequest.id),
         recipeContentDb.listCommits(source.recipe_id, LIST_LIMIT)
     ]);
     const sentAt = new Date(pullRequest.created_at).getTime();
-    const updates = commits
-        .filter((commit) => new Date(commit.date).getTime() > sentAt)
-        .map(toCommit)
-        .reverse();
-    return { ok: true, data: { comments: rows.map(toComment), updates } };
+    const entries = [
+        ...commentRows.map((row) => ({ kind: 'comment', occurred_at: row.created_at, comment: toComment(row) })),
+        ...commitRows
+            .filter((row) => new Date(row.date).getTime() > sentAt)
+            .map((row) => ({ kind: 'update', occurred_at: row.date, commit: toCommit(row) }))
+    ];
+    return entries.sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
+}
+
+async function listCheckedComments(prId, viewerId = null) {
+    const { pullRequest, source } = await requireViewablePullRequest(prId, viewerId);
+    return { ok: true, data: await buildProposalThread(pullRequest, source) };
 }
 
 async function createCheckedComment(userId, prId, payload = {}) {
