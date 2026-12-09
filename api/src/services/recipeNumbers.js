@@ -27,21 +27,6 @@ function lineFromDiff(row, prefix) {
     return { name: row[`${prefix}_name`], amount: row[`${prefix}_amount`], unit: row[`${prefix}_unit`] };
 }
 
-// Lets "大さじ1 → 15g" read as the same amount and "150g → 120g" as 30 g less.
-function annotateChanges(changes) {
-    if (!changes) {
-        return changes;
-    }
-    return {
-        ...changes,
-        ingredients: changes.ingredients.map((row) => ({
-            ...row,
-            from_grams: row.diff_type === 'added' ? null : roundGrams(toGrams(lineFromDiff(row, 'from'))),
-            to_grams: row.diff_type === 'removed' ? null : roundGrams(toGrams(lineFromDiff(row, 'to')))
-        }))
-    };
-}
-
 /**
  * The target recipe as it would read after a proposal: the proposal's line changes replayed onto it.
  * Used for numbers only; the real merge is Dolt's three-way merge.
@@ -88,7 +73,6 @@ module.exports = {
     portContent,
     describeIngredients,
     nutritionFor,
-    annotateChanges,
     applyChangesToContent,
     proposalNumbers
 };

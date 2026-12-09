@@ -7,6 +7,7 @@ const setupTagDb = require('../db/setupTagDb');
 const ingredientDb = require('../db/ingredientDb');
 const numbers = require('./recipeNumbers');
 const { findFood, searchFoodNames } = require('./foodTable');
+const { toChangeSections } = require('./recipeChanges');
 const {
     createRecipeSchema,
     updateRecipeSchema,
@@ -457,7 +458,7 @@ async function getCheckedRecipeCommits(recipeId, viewerId = null) {
 }
 
 async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
-    await requireViewable(recipeId, viewerId);
+    const current = await requireViewable(recipeId, viewerId);
     const row = await recipeContentDb.getCommit(recipeId, commitId);
     if (!row) {
         throw httpError(404, '変更履歴が見つかりません');
@@ -465,7 +466,14 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
     const snapshot = await recipeContentDb.readContent(pool, recipeId, commitId);
     return {
         ok: true,
-        data: { ...toCommit(row), changes: numbers.annotateChanges(row.changes), snapshot, nutrition: numbers.nutritionFor(snapshot) }
+        data: {
+            ...toCommit(row),
+            changes: toChangeSections(row.changes),
+            snapshot,
+            nutrition: numbers.nutritionFor(snapshot),
+            // Lets the screen decide on the restore button without loading the recipe again.
+            permissions: toPermissions(current, viewerId)
+        }
     };
 }
 
@@ -641,7 +649,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         data: {
             ...proposal,
             before,
-            changes: numbers.annotateChanges(changes),
+            changes: toChangeSections(changes),
             nutrition: numbers.proposalNumbers(before, changes),
             source_head: sourceCommits[0]?.commit_hash ?? null,
             permissions: {
