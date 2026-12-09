@@ -444,8 +444,21 @@ async function getOwnPage(userId) {
     };
 }
 
+// Your recipes grouped the way the post tab shows them: public, private, and others' recipes you co-edit.
 async function listMyRecipes(userId) {
-    return toRecipeList(await recipeDb.listRecipesByOwner(userId, userId), userId);
+    const [ownRows, sharedRows] = await Promise.all([
+        recipeDb.listRecipesByOwner(userId, userId),
+        recipeDb.listRecipesSharedWith(userId)
+    ]);
+    const ownRecipes = ownRows.map((row) => toRecipe(row, userId));
+    return {
+        ok: true,
+        data: {
+            public_recipes: ownRecipes.filter((recipe) => recipe.visibility === 'public'),
+            private_recipes: ownRecipes.filter((recipe) => recipe.visibility === 'private'),
+            shared_recipes: sharedRows.map((row) => toRecipe(row, userId))
+        }
+    };
 }
 
 async function listSharedRecipes(userId) {
