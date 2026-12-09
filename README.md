@@ -78,10 +78,11 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 | クエリ・ボディ | service層（`createRecipeSchema` / `searchQuerySchema` / `pullRequestSchema` など） |
 | アクセストークン | `middleware/auth.js`。40文字の16進文字列でなければDBを引かずに `401` |
 
-スキーマに合わない値は `400` になり、どの項目が駄目だったのかが `error` に入る。
+エラーの `error` はそのまま画面に出せる日本語にする。スキーマに合わない値は `400` になり、
+`error` は決まった文言、どの項目が駄目だったのかは `issues` に入る。
 
 ```json
-{ "error": "ingredients[0].amount must be a number (was \"abc\")" }
+{ "error": "送った内容に誤りがあります", "issues": "ingredients.0.amount: Invalid type: Expected number but received \"abc\"" }
 ```
 
 ### インフラ (docker-compose.yml)

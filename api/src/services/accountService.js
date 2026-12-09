@@ -55,7 +55,7 @@ async function registerAccount(payload) {
         account = await createAccount(username, email, passwordHash);
     } catch (error) {
         if (isDuplicateEntry(error)) {
-            throw httpError(409, 'username または email は既に使われています');
+            throw httpError(409, 'そのユーザー名またはメールアドレスは既に使われています');
         }
         throw error;
     }

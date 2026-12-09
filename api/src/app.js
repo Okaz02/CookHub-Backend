@@ -23,7 +23,7 @@ app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
 app.use('/api/users', userRoutes);
 
-// "ingredients.0.unit: a unit from the list", one line per problem.
+// "ingredients.0.unit: a unit from the list", one line per problem, for whoever is debugging the request.
 function summarizeIssues(issues) {
     return issues
         .map((issue) => {
@@ -36,7 +36,8 @@ function summarizeIssues(issues) {
 // eslint-disable-next-line no-unused-vars
 app.use((error, req, res, next) => {
     if (v.isValiError(error)) {
-        res.status(400).json({ error: summarizeIssues(error.issues) });
+        // error is shown to people as is, so it stays in Japanese; issues says what exactly was wrong.
+        res.status(400).json({ error: '送った内容に誤りがあります', issues: summarizeIssues(error.issues) });
         return;
     }
 
