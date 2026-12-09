@@ -25,7 +25,7 @@ const {
     mergeSchema,
     ownerRecipesQuerySchema
 } = require('../schemas/recipeSchemas');
-const { getProfile } = require('./accountService');
+const { getProfile, searchUsers } = require('./accountService');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
@@ -328,12 +328,20 @@ async function listPopularRecipes(viewerId = null) {
     return toRecipeList(await recipeDb.listPopularRecipes(LIST_LIMIT), viewerId);
 }
 
+// Recipes matching the keyword and setup, and users matching the keyword, in one request.
 async function searchRecipes(query, viewerId = null) {
     const { q, tools, servings, limit } = v.parse(searchQuerySchema, query ?? {});
-    return toRecipeList(
-        await recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, limit),
-        viewerId
-    );
+    const [recipeRows, userSearch] = await Promise.all([
+        recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, limit),
+        q ? searchUsers({ q }) : { data: [] }
+    ]);
+    return {
+        ok: true,
+        data: {
+            recipes: recipeRows.map((row) => toRecipe(row, viewerId)),
+            users: userSearch.data
+        }
+    };
 }
 
 async function listSetupTags(query) {
