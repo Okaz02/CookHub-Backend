@@ -178,6 +178,11 @@ const userSearchSchema = v.object({
     limit: queryNumber(50, 20)
 });
 
+// sort=stars lists the most liked first; otherwise the most recently updated first.
+const ownerRecipesQuerySchema = v.object({
+    sort: v.optional(v.picklist(['updated', 'stars']), 'updated')
+});
+
 const pullRequestSchema = v.object({
     title: requiredText(255),
     content: optionalText()
@@ -244,6 +249,7 @@ module.exports = {
     setupTagQuerySchema,
     ingredientQuerySchema,
     userSearchSchema,
+    ownerRecipesQuerySchema,
     pullRequestSchema,
     issueSchema,
     commentSchema,

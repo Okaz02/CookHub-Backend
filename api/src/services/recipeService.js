@@ -22,8 +22,10 @@ const {
     collaboratorSchema,
     collaboratorRoleSchema,
     commitMessageSchema,
-    mergeSchema
+    mergeSchema,
+    ownerRecipesQuerySchema
 } = require('../schemas/recipeSchemas');
+const { getProfile } = require('./accountService');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
@@ -391,12 +393,55 @@ async function getHomeSections(viewerId = null) {
     };
 }
 
-async function listRecipesOfUser(username, viewerId = null) {
+async function requireActiveAccount(username) {
     const account = await accountDb.getAccountByUsername(username);
     if (!account || !account.is_active) {
         throw httpError(404, 'ユーザーが見つかりません');
     }
-    return toRecipeList(await recipeDb.listRecipesByOwner(account.user_id, viewerId), viewerId);
+    return account;
+}
+
+async function listRecipesOfUser(username, viewerId = null, query = {}) {
+    const { sort } = v.parse(ownerRecipesQuerySchema, query ?? {});
+    const account = await requireActiveAccount(username);
+    const recipes = (await recipeDb.listRecipesByOwner(account.user_id, viewerId)).map((row) => toRecipe(row, viewerId));
+    if (sort === 'stars') {
+        recipes.sort((a, b) => b.stars_count - a.stars_count);
+    }
+    return { ok: true, data: recipes };
+}
+
+// The owner's recipes the viewer can see, split the way profile screens show them.
+async function listRecipesByKind(ownerId, viewerId) {
+    const recipes = (await recipeDb.listRecipesByOwner(ownerId, viewerId)).map((row) => toRecipe(row, viewerId));
+    return {
+        original_recipes: recipes.filter((recipe) => !recipe.is_fork),
+        arrangements: recipes.filter((recipe) => recipe.is_fork)
+    };
+}
+
+// A user's page: the profile and their recipes, so it needs a single request.
+async function getUserPage(username, viewerId = null) {
+    const { data: profile } = await getProfile(username, viewerId);
+    return { ok: true, data: { ...profile, ...await listRecipesByKind(profile.user_id, viewerId) } };
+}
+
+// Your own page: the same as getUserPage plus the proposals you received and sent.
+async function getOwnPage(userId) {
+    const account = await accountDb.getAccountById(userId);
+    const [page, receivedRows, sentRows] = await Promise.all([
+        getUserPage(account.username, userId),
+        recipeDb.listPullRequestsReceived(userId),
+        recipeDb.listPullRequestsByUser(userId)
+    ]);
+    return {
+        ok: true,
+        data: {
+            ...page.data,
+            received_pull_requests: await withProposerStats(receivedRows.map((row) => toPullRequest(row, userId))),
+            sent_pull_requests: sentRows.map((row) => toPullRequest(row, userId))
+        }
+    };
 }
 
 async function listMyRecipes(userId) {
@@ -771,6 +816,8 @@ module.exports = {
     listIngredients,
     listFeed,
     listRecipesOfUser,
+    getUserPage,
+    getOwnPage,
     listMyRecipes,
     listSharedRecipes,
     listCheckedCollaborators,
