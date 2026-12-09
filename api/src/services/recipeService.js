@@ -374,6 +374,23 @@ async function listFeed(userId) {
     return { ok: true, data: rows.map(toEvent) };
 }
 
+// Everything the home screen shows, so it needs a single request. Signed-out viewers get no feed.
+async function getHomeSections(viewerId = null) {
+    const [feedRows, activeRows, popularRows] = await Promise.all([
+        viewerId != null ? recipeDb.listFeed(viewerId, LIST_LIMIT) : [],
+        recipeDb.listActiveRecipes(ACTIVE_DAYS, LIST_LIMIT),
+        recipeDb.listPopularRecipes(LIST_LIMIT)
+    ]);
+    return {
+        ok: true,
+        data: {
+            feed_events: feedRows.map(toEvent),
+            active_recipes: activeRows.map((row) => toRecipe(row, viewerId)),
+            popular_recipes: popularRows.map((row) => toRecipe(row, viewerId))
+        }
+    };
+}
+
 async function listRecipesOfUser(username, viewerId = null) {
     const account = await accountDb.getAccountByUsername(username);
     if (!account || !account.is_active) {
@@ -740,6 +757,7 @@ async function createCheckedIssue(userId, recipeId, payload = {}) {
 
 module.exports = {
     getCheckedRecipeDetail,
+    getHomeSections,
     createRecipe,
     forkCheckedRecipe,
     previewCheckedPort,

@@ -36,6 +36,7 @@ function respond(status, handler) {
 }
 
 router.post('/', requireAuth, respond(201, (req, userId) => service.createRecipe(userId, req.body)));
+router.get('/home', optionalAuth, respond(200, (req, userId) => service.getHomeSections(userId)));
 router.get('/popular', optionalAuth, respond(200, (req, userId) => service.listPopularRecipes(userId)));
 router.get('/active', optionalAuth, respond(200, (req, userId) => service.listActiveRecipes(userId)));
 router.get('/search', optionalAuth, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
