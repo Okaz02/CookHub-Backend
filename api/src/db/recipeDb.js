@@ -129,7 +129,7 @@ async function listActiveRecipes(days, limit) {
 
 async function listFeed(userId, limit) {
     const [rows] = await pool.query(
-        `SELECT e.id, r.public_id, e.kind, e.message, e.commit_hash, e.created_at,
+        `SELECT e.id, r.public_id, e.kind, e.message, e.feed_note, e.commit_hash, e.created_at,
                 a.user_id, a.username, a.avatar_url,
                 rc.title, rc.thumbnail
          FROM recipe_events e
@@ -145,10 +145,11 @@ async function listFeed(userId, limit) {
     return rows;
 }
 
-async function recordEvent(connection, { recipeId, actorId, kind, message, commit }) {
+// feedNote is the line the feed shows under the event, or null when there is nothing to add to it.
+async function recordEvent(connection, { recipeId, actorId, kind, message, feedNote, commit }) {
     await connection.query(
-        'INSERT INTO recipe_events (recipe_id, actor_id, kind, message, commit_hash) VALUES (?, ?, ?, ?, ?)',
-        [recipeId, actorId, kind, message.slice(0, 255), commit]
+        'INSERT INTO recipe_events (recipe_id, actor_id, kind, message, feed_note, commit_hash) VALUES (?, ?, ?, ?, ?, ?)',
+        [recipeId, actorId, kind, message.slice(0, 255), feedNote ? feedNote.slice(0, 255) : null, commit]
     );
 }
 
@@ -183,7 +184,7 @@ async function listRecipesByParentIds(parentIds) {
     return rows;
 }
 
-async function createRecipe(ownerId, { visibility, ...recipeContent }, message) {
+async function createRecipe(ownerId, { visibility, ...recipeContent }, message, feedNote) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
             'INSERT INTO recipes (public_id, owner_id, visibility) VALUES (?, ?, ?)',
@@ -191,7 +192,7 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message) 
         );
         await content.writeContent(connection, result.insertId, recipeContent);
         return result.insertId;
-    }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, commit: created }));
+    }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }));
     return { recipeId, commit };
 }
 
@@ -218,12 +219,12 @@ async function forkRecipe(ownerId, parentRecipeId, { title, visibility, servings
             'UPDATE recipes SET base_commit = ? WHERE recipe_id = ?',
             [forkCommit ?? await content.headCommit(connection), forkId]
         );
-        await recordEvent(connection, { recipeId: forkId, actorId: ownerId, kind: 'arrange', message, commit: forkCommit });
+        await recordEvent(connection, { recipeId: forkId, actorId: ownerId, kind: 'arrange', message, feedNote: message, commit: forkCommit });
     });
     return { recipeId, commit };
 }
 
-async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update') {
+async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update', feedNote = null) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
@@ -232,7 +233,7 @@ async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent },
         await content.writeContent(connection, recipeId, recipeContent);
     }, async (connection, result, updated) => {
         if (updated) {
-            await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, commit: updated });
+            await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });
         }
     });
     return { commit };
@@ -371,7 +372,7 @@ async function finishPullRequest(executor, prId, status, mergedCommit = null) {
     return result.affectedRows > 0;
 }
 
-async function mergePullRequest(pullRequest, mergerId, message) {
+async function mergePullRequest(pullRequest, mergerId, message, feedNote) {
     return content.mergeFork({
         label: `pr-${pullRequest.id}`,
         forkRecipeId: pullRequest.source_recipe_id,
@@ -390,7 +391,7 @@ async function mergePullRequest(pullRequest, mergerId, message) {
             await connection.query('UPDATE recipe_pull_requests SET merged_commit_hash = ? WHERE id = ?', [commit, pullRequest.id]);
             await connection.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit, pullRequest.source_recipe_id]);
             await connection.query('UPDATE recipes SET updated_at = NOW() WHERE recipe_id = ?', [pullRequest.target_recipe_id]);
-            await recordEvent(connection, { recipeId: pullRequest.target_recipe_id, actorId: mergerId, kind: 'merge', message, commit });
+            await recordEvent(connection, { recipeId: pullRequest.target_recipe_id, actorId: mergerId, kind: 'merge', message, feedNote, commit });
         }
     });
 }

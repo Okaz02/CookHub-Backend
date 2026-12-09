@@ -141,7 +141,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipe_pull_requests` | 提案（`source_recipe_id` → `target_recipe_id`） |
 | `recipe_issues` | レシピへの Issue |
 | `recipe_pull_request_comments` | 提案へのコメント |
-| `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
+| `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `feed_note` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
 
 `recipes.base_commit` は、フォークが最後に元レシピと一致していたコミット（フォークした時点、
 または最後に提案が取り込まれた時点）。提案の差分はここを起点に計算する。
@@ -161,7 +161,8 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 コミットに混ざることはない。コミットに失敗した場合は書き込みごとロールバックされ、`500` になる。
 
 作成・アレンジ・編集・復元・取り込みでは、同じトランザクションの中で `recipe_events` にも1行書く
-（`message` はコミットメッセージ、`commit_hash` はできたコミット）。中身が変わらずコミットができなかった
+（`message` はコミットメッセージ、`commit_hash` はできたコミット、`feed_note` はフィードで
+イベントの下に出す一言。書かれたメッセージ、取り込んだ提案、アレンジ元のどれかで、自動のメッセージなら NULL）。中身が変わらずコミットができなかった
 編集・復元では書かない。削除ではそのレシピの行を消す。
 
 コミットの author は `<username> <<username>@users.cookhub.local>` で、メールアドレスは入れない。

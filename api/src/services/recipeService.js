@@ -230,7 +230,9 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
 
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
-    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`);
+    const { recipeId, commit } = await recipeDb.createRecipe(
+        ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`, commit_message || null
+    );
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, ownerId) };
 }
@@ -284,8 +286,9 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
         servings: existing.servings,
         ...payload
     });
+    // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
     const { commit } = await recipeDb.updateRecipe(
-        recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind
+        recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind, commit_message || null
     );
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
@@ -372,6 +375,7 @@ function toEvent(row) {
         id: row.id,
         kind: row.kind,
         message: row.message,
+        feed_note: row.feed_note ?? null,
         commit: row.commit_hash,
         created_at: row.created_at,
         actor: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
@@ -796,8 +800,9 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
         throw httpError(409, '提案の内容が更新されています。最新の内容を確認してから取り込んでください');
     }
 
+    const mergedProposal = `${pullRequest.title}（${pullRequest.username}さん）`;
     const result = await recipeDb.mergePullRequest(
-        pullRequest, userId, commit_message || `提案を取り込み: ${pullRequest.title}（${pullRequest.username}さん）`
+        pullRequest, userId, commit_message || `提案を取り込み: ${mergedProposal}`, commit_message || mergedProposal
     );
     if (result.status === 'empty') {
         throw httpError(409, '取り込む変更がありません');

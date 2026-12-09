@@ -63,6 +63,9 @@ CREATE TABLE recipe_events (
     actor_id    INT                                                      NOT NULL,
     kind        ENUM('create', 'update', 'arrange', 'merge', 'restore')  NOT NULL,
     message     VARCHAR(255)                                             NOT NULL,
+    -- The line the feed shows under the event: what the author wrote, which proposal was merged,
+    -- or where an arrangement came from. NULL when the commit message was generated.
+    feed_note   VARCHAR(255)                                             NULL,
     commit_hash VARCHAR(64)                                              NULL,
     created_at  TIMESTAMP                                                NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
