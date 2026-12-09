@@ -175,9 +175,54 @@ async function getRecipeDetail(recipeId, viewerId = null) {
     };
 }
 
+const RECENT_COMMITS_COUNT = 5;
+
+function hasSameSetup(left, right) {
+    return left.servings === right.servings && sameSet(left.tools, right.tools);
+}
+
+// The most liked version of each other serving size, fewest servings first.
+function mostLikedPerOtherServings(nodes, current) {
+    const bestByServings = new Map();
+    nodes.forEach((node) => {
+        if (node.id === current.id || node.servings == null || node.servings === current.servings) {
+            return;
+        }
+        const bestSoFar = bestByServings.get(node.servings);
+        if (!bestSoFar || node.stars_count > bestSoFar.stars_count) {
+            bestByServings.set(node.servings, node);
+        }
+    });
+    return [...bestByServings.values()].sort((a, b) => a.servings - b.servings);
+}
+
+// Everything the recipe screen shows, so it needs a single request.
 async function getCheckedRecipeDetail(recipeId, viewerId = null) {
-    await requireViewable(recipeId, viewerId);
-    return { ok: true, data: await getRecipeDetail(recipeId, viewerId) };
+    const current = await requireViewable(recipeId, viewerId);
+    const [detail, family, pullRequestRows, commitRows] = await Promise.all([
+        getRecipeDetail(recipeId, viewerId),
+        buildVisibleFamily(current, viewerId),
+        recipeDb.listPullRequestsByTarget(recipeId),
+        recipeContentDb.listCommits(recipeId, LIST_LIMIT)
+    ]);
+    const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
+    const arrangements = family.nodes.filter((node) => node.tree_parent_id === detail.id);
+
+    return {
+        ok: true,
+        data: {
+            ...detail,
+            arrangements,
+            other_setup_recipes: family.nodes.filter((node) => (
+                node.id !== detail.id && node.tree_parent_id !== detail.id && !hasSameSetup(node, detail)
+            )),
+            serving_variants: mostLikedPerOtherServings(family.nodes, detail),
+            pull_requests: pullRequests,
+            open_pull_requests_count: pullRequests.filter((pullRequest) => pullRequest.status === 'open').length,
+            recent_commits: commitRows.slice(0, RECENT_COMMITS_COUNT).map(toCommit),
+            commits_count: commitRows.length
+        }
+    };
 }
 
 async function createRecipe(ownerId, payload) {
@@ -452,8 +497,8 @@ async function loadFamilyRows(current) {
     return { rowsById, truncated };
 }
 
-async function getCheckedRecipeFamily(recipeId, viewerId = null) {
-    const current = await requireViewable(recipeId, viewerId);
+// Family members the viewer can see, each linked to its nearest visible ancestor.
+async function buildVisibleFamily(current, viewerId) {
     const { rowsById, truncated } = await loadFamilyRows(current);
     const toolsById = await recipeContentDb.listToolsByRecipeIds([...rowsById.keys()]);
 
@@ -483,6 +528,12 @@ async function getCheckedRecipeFamily(recipeId, viewerId = null) {
         };
     });
 
+    return { nodes, truncated };
+}
+
+async function getCheckedRecipeFamily(recipeId, viewerId = null) {
+    const current = await requireViewable(recipeId, viewerId);
+    const { nodes, truncated } = await buildVisibleFamily(current, viewerId);
     return { ok: true, data: { current_id: current.public_id, nodes, truncated } };
 }
 
