@@ -203,11 +203,12 @@ function mostLikedPerOtherServings(nodes, current) {
 // Everything the recipe screen shows, so it needs a single request.
 async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
-    const [detail, family, pullRequestRows, commitRows] = await Promise.all([
+    const [detail, family, pullRequestRows, commitRows, memberRows] = await Promise.all([
         getRecipeDetail(recipeId, viewerId),
         buildVisibleFamily(current, viewerId),
         recipeDb.listPullRequestsByTarget(recipeId),
-        recipeContentDb.listCommits(recipeId, LIST_LIMIT)
+        recipeContentDb.listCommits(recipeId, LIST_LIMIT),
+        isMember(current.user_id, current.collaborator_ids, viewerId) ? recipeDb.listCollaborators(recipeId) : null
     ]);
     const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
     const arrangements = family.nodes.filter((node) => node.tree_parent_id === detail.id);
@@ -216,6 +217,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
         ok: true,
         data: {
             ...detail,
+            members: memberRows ? memberRows.map(toCollaborator) : null,
             arrangements,
             other_setup_recipes: family.nodes.filter((node) => (
                 node.id !== detail.id && node.tree_parent_id !== detail.id && !hasSameSetup(node, detail)
@@ -323,16 +325,24 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
+function sameMembers(sentMembers, savedMembers) {
+    const toKeys = (members) => members.map((member) => `${Number(member.user_id)}:${member.role}`);
+    return Array.isArray(sentMembers) && sameSet(toKeys(sentMembers), toKeys(savedMembers));
+}
+
 async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     const existing = await requireEditable(recipeId, userId, '編集');
-    const input = payload ?? {};
-    if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
+    const { members, ...recipe } = payload ?? {};
+    const isOwner = existing.user_id === userId;
+    if (!isOwner && recipe.visibility !== undefined && recipe.visibility !== existing.visibility) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
-    if (input.members !== undefined && existing.user_id !== userId) {
+    if (!isOwner && members !== undefined && !sameMembers(members, await recipeDb.listCollaborators(recipeId))) {
         throw httpError(403, 'メンバーの変更はオーナーだけができます');
     }
-    return applyUpdate(userId, recipeId, input, (recipe) => `レシピを更新: ${recipe.title}`);
+    return applyUpdate(
+        userId, recipeId, isOwner ? { ...recipe, members } : recipe, (updated) => `レシピを更新: ${updated.title}`
+    );
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
