@@ -35,7 +35,7 @@ function respond(status, handler) {
     });
 }
 
-router.post('/', requireAuth, respond(201, (req, userId) => service.createRecipe(userId, req.body)));
+router.put('/', requireAuth, respond(200, (req, userId) => service.saveRecipe(userId, req.body)));
 router.get('/home', optionalAuth, respond(200, (req, userId) => service.getHomeSections(userId)));
 router.get('/popular', optionalAuth, respond(200, (req, userId) => service.listPopularRecipes(userId)));
 router.get('/active', optionalAuth, respond(200, (req, userId) => service.listActiveRecipes(userId)));
@@ -49,7 +49,6 @@ router.get('/pull-requests/mine', requireAuth, respond(200, (req, userId) => ser
 router.get('/pull-requests/received', requireAuth, respond(200, (req, userId) => service.listPullRequestsReceived(userId)));
 
 router.get('/:id', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));
-router.patch('/:id', byId, requireAuth, respond(200, (req, userId) => service.updateCheckedRecipe(userId, req.params.id, req.body)));
 router.delete('/:id', byId, requireAuth, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
 
 router.get('/:id/commits', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId)));

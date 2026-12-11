@@ -184,13 +184,33 @@ async function listRecipesByParentIds(parentIds) {
     return rows;
 }
 
-async function createRecipe(ownerId, { visibility, ...recipeContent }, message, feedNote) {
+async function writeCollaborators(connection, recipeId, members) {
+    if (members === undefined) {
+        return;
+    }
+    const keptUserIds = members.map((member) => member.user_id);
+    if (keptUserIds.length === 0) {
+        await connection.query('DELETE FROM recipe_collaborators WHERE recipe_id = ?', [recipeId]);
+        return;
+    }
+    await connection.query(
+        'DELETE FROM recipe_collaborators WHERE recipe_id = ? AND user_id NOT IN (?)',
+        [recipeId, keptUserIds]
+    );
+    await connection.query(
+        'INSERT INTO recipe_collaborators (recipe_id, user_id, role) VALUES ? ON DUPLICATE KEY UPDATE role = VALUES(role)',
+        [members.map((member) => [recipeId, member.user_id, member.role])]
+    );
+}
+
+async function createRecipe(ownerId, { visibility, members, ...recipeContent }, message, feedNote) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
             'INSERT INTO recipes (public_id, owner_id, visibility) VALUES (?, ?, ?)',
             [generatePublicId(), ownerId, visibility]
         );
         await content.writeContent(connection, result.insertId, recipeContent);
+        await writeCollaborators(connection, result.insertId, members);
         return result.insertId;
     }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }));
     return { recipeId, commit };
@@ -224,13 +244,14 @@ async function forkRecipe(ownerId, parentRecipeId, { title, visibility, servings
     return { recipeId, commit };
 }
 
-async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update', feedNote = null) {
+async function updateRecipe(recipeId, actorId, { visibility, members, ...recipeContent }, message, eventKind = 'update', feedNote = null) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
             [visibility ?? null, recipeId]
         );
         await content.writeContent(connection, recipeId, recipeContent);
+        await writeCollaborators(connection, recipeId, members);
     }, async (connection, result, updated) => {
         if (updated) {
             await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });

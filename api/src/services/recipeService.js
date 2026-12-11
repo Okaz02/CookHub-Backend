@@ -11,6 +11,7 @@ const { toChangeSections } = require('./recipeChanges');
 const {
     createRecipeSchema,
     updateRecipeSchema,
+    savedRecipeIdSchema,
     forkSchema,
     portQuerySchema,
     searchQuerySchema,
@@ -228,8 +229,35 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     };
 }
 
+async function requireMemberAccounts(ownerId, members) {
+    if (members === undefined) {
+        return;
+    }
+    if (members.some((member) => member.user_id === ownerId)) {
+        throw httpError(400, 'オーナーは共同編集者に追加できません');
+    }
+    const accounts = await Promise.all(members.map((member) => accountDb.getAccountById(member.user_id)));
+    if (accounts.some((account) => !account)) {
+        throw httpError(404, 'メンバーに見つからないユーザーがいます');
+    }
+}
+
+async function saveRecipe(userId, payload = {}) {
+    const { id, ...recipe } = payload ?? {};
+    const publicId = v.parse(savedRecipeIdSchema, id);
+    if (publicId === null) {
+        return createRecipe(userId, recipe);
+    }
+    const recipeId = await recipeDb.getRecipeIdByPublicId(publicId);
+    if (recipeId == null) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+    return updateCheckedRecipe(userId, recipeId, recipe);
+}
+
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
+    await requireMemberAccounts(ownerId, recipe.members);
     const { recipeId, commit } = await recipeDb.createRecipe(
         ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`, commit_message || null
     );
@@ -286,6 +314,7 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
         servings: existing.servings,
         ...payload
     });
+    await requireMemberAccounts(existing.user_id, recipe.members);
     // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
     const { commit } = await recipeDb.updateRecipe(
         recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind, commit_message || null
@@ -299,6 +328,9 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     const input = payload ?? {};
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
+    }
+    if (input.members !== undefined && existing.user_id !== userId) {
+        throw httpError(403, 'メンバーの変更はオーナーだけができます');
     }
     return applyUpdate(userId, recipeId, input, (recipe) => `レシピを更新: ${recipe.title}`);
 }
@@ -837,10 +869,9 @@ async function createCheckedIssue(userId, recipeId, payload = {}) {
 module.exports = {
     getCheckedRecipeDetail,
     getHomeSections,
-    createRecipe,
+    saveRecipe,
     forkCheckedRecipe,
     previewCheckedPort,
-    updateCheckedRecipe,
     restoreCheckedRecipe,
     deleteCheckedRecipe,
     listPopularRecipes,

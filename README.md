@@ -315,7 +315,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
 | DELETE | `/api/users/:username/follow` | 必須 | なし | フォロー解除 |
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
-| POST | `/api/recipes` | 必須 | 必須 `title` | レシピ作成 |
+| PUT | `/api/recipes` | 必須 | 必須 `title`、任意 `id`・`members` | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` と `members` の変更はオーナーのみ。`members` は送った一覧にそろえる） |
 | GET | `/api/recipes/popular` | 任意 | なし | 人気（いいね順）の公開レシピ一覧 |
 | GET | `/api/recipes/active` | 任意 | なし | 最近よく手が入っている公開レシピ一覧 |
 | GET | `/api/recipes/search?q=&tools=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
@@ -325,7 +325,6 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | GET | `/api/recipes/pull-requests/mine` | 必須 | なし | 自分が送った提案の一覧 |
 | GET | `/api/recipes/pull-requests/received` | 必須 | なし | 自分のレシピに届いた提案の一覧 |
 | GET | `/api/recipes/:id` | 任意 | なし | レシピ詳細 |
-| PATCH | `/api/recipes/:id` | 必須 | 任意（送った項目だけ更新） | レシピ編集（メンバーのみ。`visibility` の変更はオーナーのみ） |
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
 | GET | `/api/recipes/:id/commits` | 任意 | なし | 変更履歴の一覧 |
 | GET | `/api/recipes/:id/commits/:commitId` | 任意 | なし | 変更履歴1件の詳細（その時点のレシピを含む） |
