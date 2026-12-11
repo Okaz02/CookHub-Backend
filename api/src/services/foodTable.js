@@ -26,6 +26,59 @@ function isKnownUnit(unit) {
     return unitByName.has(unit);
 }
 
+const isLeadingUnit = (unit) => unitByName.get(unit)?.prefix === true;
+
+const READABLE_FRACTIONS = [[1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4']];
+const QUANTITY = String.raw`\d+と\d+/\d+|\d+/\d+|\d+(?:\.\d+)?`;
+const UNIT_THEN_QUANTITY = new RegExp(String.raw`^(\D+?)\s*(${QUANTITY})$`);
+const QUANTITY_THEN_UNIT = new RegExp(String.raw`^(${QUANTITY})\s*((?![〜~～-])\D*)$`);
+
+function parseQuantity(text) {
+    const mixed = /^(\d+)と(\d+)\/(\d+)$/.exec(text);
+    if (mixed) {
+        return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
+    }
+    const fraction = /^(\d+)\/(\d+)$/.exec(text);
+    return fraction ? Number(fraction[1]) / Number(fraction[2]) : Number(text);
+}
+
+function parseAmountText(text) {
+    const value = String(text ?? '').normalize('NFKC').trim();
+    if (value === '') {
+        return { amount: null, unit: null };
+    }
+    const unitFirst = UNIT_THEN_QUANTITY.exec(value);
+    if (unitFirst && isLeadingUnit(normalizeUnit(unitFirst[1]))) {
+        return { amount: parseQuantity(unitFirst[2]), unit: normalizeUnit(unitFirst[1]) };
+    }
+    const quantityFirst = QUANTITY_THEN_UNIT.exec(value);
+    if (quantityFirst) {
+        return { amount: parseQuantity(quantityFirst[1]), unit: normalizeUnit(quantityFirst[2]) };
+    }
+    return { amount: null, unit: normalizeUnit(value) };
+}
+
+function formatQuantity(amount, unit) {
+    const isMetric = unitByName.get(unit)?.factor !== undefined && !isLeadingUnit(unit);
+    const whole = Math.floor(amount);
+    const fraction = READABLE_FRACTIONS.find(([part]) => Math.abs(amount - whole - part) < 0.006);
+    if (isMetric || !fraction) {
+        return String(amount);
+    }
+    return whole > 0 ? `${whole}と${fraction[1]}` : fraction[1];
+}
+
+function formatAmountText({ amount, unit }) {
+    if (amount == null) {
+        return unit ?? '';
+    }
+    const quantity = formatQuantity(Number(amount), unit);
+    if (!unit) {
+        return quantity;
+    }
+    return isLeadingUnit(unit) ? `${unit}${quantity}` : `${quantity}${unit}`;
+}
+
 function toHiragana(text) {
     return text.replace(/[ァ-ヶ]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0x60));
 }
@@ -216,6 +269,8 @@ module.exports = {
     UNIT_NAMES,
     normalizeUnit,
     isKnownUnit,
+    parseAmountText,
+    formatAmountText,
     nameKey,
     findFood,
     searchFoodNames,

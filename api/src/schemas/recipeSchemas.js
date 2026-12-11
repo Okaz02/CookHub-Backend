@@ -45,15 +45,6 @@ const lineId = () => v.optional(v.nullable(v.string()), null);
 
 const visibility = () => v.picklist(['public', 'private']);
 
-const publicId = () => v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN));
-
-const collaboratorRole = v.picklist(['editor', 'viewer']);
-
-const members = () => v.optional(v.pipe(
-    v.array(v.object({ user_id: requiredId(), role: collaboratorRole })),
-    v.maxLength(100)
-));
-
 // "ml" and "cc" read as "mL". A unit outside the list ("1〜2個") is kept as written; it is only
 // left out of conversions and 塩分・糖質.
 const unit = () => v.optional(
@@ -110,19 +101,17 @@ const recipeFields = {
     commit_message: optionalText(255)
 };
 
+const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
+
 const createRecipeSchema = v.object({
     ...recipeFields,
-    visibility: v.optional(visibility(), 'public'),
-    members: members()
+    visibility: v.optional(visibility(), 'public')
 });
 
 const updateRecipeSchema = v.object({
     ...recipeFields,
-    visibility: v.optional(visibility()),
-    members: members()
+    visibility: v.optional(visibility())
 });
-
-const savedRecipeIdSchema = v.optional(v.nullable(publicId()), null);
 
 // servings ports the recipe to that many people; grams also writes every weighable amount in g.
 const forkSchema = v.object({
@@ -210,6 +199,8 @@ const commentSchema = v.object({
     body: requiredText(2000)
 });
 
+const collaboratorRole = v.picklist(['editor', 'viewer']);
+
 const collaboratorSchema = v.object({
     username: requiredText(255),
     role: v.optional(collaboratorRole, 'editor')
@@ -231,7 +222,7 @@ const mergeSchema = v.object({
 });
 
 const recipeParamsEntries = {
-    id: publicId()
+    id: v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))
 };
 
 const recipeParamsSchema = v.object(recipeParamsEntries);
@@ -252,9 +243,9 @@ const collaboratorParamsSchema = v.object({
 });
 
 module.exports = {
+    savedRecipeIdSchema,
     createRecipeSchema,
     updateRecipeSchema,
-    savedRecipeIdSchema,
     forkSchema,
     portQuerySchema,
     searchQuerySchema,

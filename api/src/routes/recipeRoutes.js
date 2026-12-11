@@ -49,6 +49,7 @@ router.get('/pull-requests/mine', requireAuth, respond(200, (req, userId) => ser
 router.get('/pull-requests/received', requireAuth, respond(200, (req, userId) => service.listPullRequestsReceived(userId)));
 
 router.get('/:id', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));
+router.get('/:id/edit', byId, requireAuth, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
 router.delete('/:id', byId, requireAuth, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
 
 router.get('/:id/commits', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId)));

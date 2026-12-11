@@ -6,12 +6,12 @@ const accountDb = require('../db/accountDb');
 const setupTagDb = require('../db/setupTagDb');
 const ingredientDb = require('../db/ingredientDb');
 const numbers = require('./recipeNumbers');
-const { findFood, searchFoodNames } = require('./foodTable');
+const { findFood, searchFoodNames, parseAmountText, formatAmountText } = require('./foodTable');
 const { toChangeSections } = require('./recipeChanges');
 const {
+    savedRecipeIdSchema,
     createRecipeSchema,
     updateRecipeSchema,
-    savedRecipeIdSchema,
     forkSchema,
     portQuerySchema,
     searchQuerySchema,
@@ -203,12 +203,11 @@ function mostLikedPerOtherServings(nodes, current) {
 // Everything the recipe screen shows, so it needs a single request.
 async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
-    const [detail, family, pullRequestRows, commitRows, memberRows] = await Promise.all([
+    const [detail, family, pullRequestRows, commitRows] = await Promise.all([
         getRecipeDetail(recipeId, viewerId),
         buildVisibleFamily(current, viewerId),
         recipeDb.listPullRequestsByTarget(recipeId),
-        recipeContentDb.listCommits(recipeId, LIST_LIMIT),
-        isMember(current.user_id, current.collaborator_ids, viewerId) ? recipeDb.listCollaborators(recipeId) : null
+        recipeContentDb.listCommits(recipeId, LIST_LIMIT)
     ]);
     const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
     const arrangements = family.nodes.filter((node) => node.tree_parent_id === detail.id);
@@ -217,7 +216,6 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
         ok: true,
         data: {
             ...detail,
-            members: memberRows ? memberRows.map(toCollaborator) : null,
             arrangements,
             other_setup_recipes: family.nodes.filter((node) => (
                 node.id !== detail.id && node.tree_parent_id !== detail.id && !hasSameSetup(node, detail)
@@ -231,35 +229,59 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     };
 }
 
-async function requireMemberAccounts(ownerId, members) {
-    if (members === undefined) {
-        return;
-    }
-    if (members.some((member) => member.user_id === ownerId)) {
-        throw httpError(400, 'オーナーは共同編集者に追加できません');
-    }
-    const accounts = await Promise.all(members.map((member) => accountDb.getAccountById(member.user_id)));
-    if (accounts.some((account) => !account)) {
-        throw httpError(404, 'メンバーに見つからないユーザーがいます');
-    }
+async function getCheckedEditableRecipe(recipeId, userId) {
+    const existing = await requireEditable(recipeId, userId, '編集');
+    const content = await recipeContentDb.readContent(pool, recipeId);
+    return {
+        ok: true,
+        data: {
+            id: existing.public_id,
+            title: content.title,
+            description: content.description ?? '',
+            thumbnail: content.thumbnail,
+            servings: content.servings,
+            tools: content.tools,
+            ingredients: content.ingredients.map((ingredient) => ({
+                id: ingredient.id,
+                name: ingredient.name,
+                amount: formatAmountText(ingredient),
+                registered: findFood(ingredient.name)?.exact ?? false
+            })),
+            steps: content.steps,
+            visibility: existing.user_id === userId ? existing.visibility : null,
+            commit_message: ''
+        }
+    };
+}
+
+function fromEditable({ ingredients, steps, visibility, ...recipe }) {
+    return {
+        ...recipe,
+        visibility: visibility ?? undefined,
+        ingredients: Array.isArray(ingredients)
+            ? ingredients
+                .filter((ingredient) => String(ingredient?.name ?? '').trim())
+                .map(({ id, name, amount }) => ({ id, name, ...parseAmountText(amount) }))
+            : ingredients,
+        steps: Array.isArray(steps) ? steps.filter((step) => String(step?.body ?? '').trim()) : steps
+    };
 }
 
 async function saveRecipe(userId, payload = {}) {
-    const { id, ...recipe } = payload ?? {};
+    const { id, ...editable } = payload ?? {};
     const publicId = v.parse(savedRecipeIdSchema, id);
     if (publicId === null) {
-        return createRecipe(userId, recipe);
+        return createRecipe(userId, fromEditable(editable));
     }
     const recipeId = await recipeDb.getRecipeIdByPublicId(publicId);
     if (recipeId == null) {
         throw httpError(404, 'レシピが見つかりません');
     }
-    return updateCheckedRecipe(userId, recipeId, recipe);
+    return updateCheckedRecipe(userId, recipeId, fromEditable(editable));
 }
 
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
-    await requireMemberAccounts(ownerId, recipe.members);
     const { recipeId, commit } = await recipeDb.createRecipe(
         ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`, commit_message || null
     );
@@ -316,7 +338,6 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
         servings: existing.servings,
         ...payload
     });
-    await requireMemberAccounts(existing.user_id, recipe.members);
     // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
     const { commit } = await recipeDb.updateRecipe(
         recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind, commit_message || null
@@ -325,24 +346,13 @@ async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind 
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
-function sameMembers(sentMembers, savedMembers) {
-    const toKeys = (members) => members.map((member) => `${Number(member.user_id)}:${member.role}`);
-    return Array.isArray(sentMembers) && sameSet(toKeys(sentMembers), toKeys(savedMembers));
-}
-
 async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     const existing = await requireEditable(recipeId, userId, '編集');
-    const { members, ...recipe } = payload ?? {};
-    const isOwner = existing.user_id === userId;
-    if (!isOwner && recipe.visibility !== undefined && recipe.visibility !== existing.visibility) {
+    const input = payload ?? {};
+    if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
-    if (!isOwner && members !== undefined && !sameMembers(members, await recipeDb.listCollaborators(recipeId))) {
-        throw httpError(403, 'メンバーの変更はオーナーだけができます');
-    }
-    return applyUpdate(
-        userId, recipeId, isOwner ? { ...recipe, members } : recipe, (updated) => `レシピを更新: ${updated.title}`
-    );
+    return applyUpdate(userId, recipeId, input, (recipe) => `レシピを更新: ${recipe.title}`);
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
@@ -879,6 +889,7 @@ async function createCheckedIssue(userId, recipeId, payload = {}) {
 module.exports = {
     getCheckedRecipeDetail,
     getHomeSections,
+    getCheckedEditableRecipe,
     saveRecipe,
     forkCheckedRecipe,
     previewCheckedPort,
