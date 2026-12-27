@@ -1,5 +1,4 @@
 const express = require('express');
-const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
 const { registerAccount, loginAccount, logoutAccount } = require('../services/accountService');
@@ -35,22 +34,22 @@ function respondWithSession(req, res, status, { token, ...account }) {
 
 const router = express.Router();
 
-router.post('/register', registerLimit, asyncHandler(async (req, res) => {
+router.post('/register', registerLimit, async (req, res) => {
     respondWithSession(req, res, 201, await registerAccount(req.body));
-}));
+});
 
-router.post('/login', loginLimit, asyncHandler(async (req, res) => {
+router.post('/login', loginLimit, async (req, res) => {
     respondWithSession(req, res, 200, await loginAccount(req.body));
-}));
+});
 
-router.get('/session', requireAuth, asyncHandler(async (req, res) => {
+router.get('/session', requireAuth, async (req, res) => {
     res.status(200).json(req.account);
-}));
+});
 
-router.post('/logout', requireAuth, asyncHandler(async (req, res) => {
+router.post('/logout', requireAuth, async (req, res) => {
     const result = await logoutAccount(req.accessToken);
     clearSessionCookie(res);
     res.status(200).json(result);
-}));
+});
 
 module.exports = router;

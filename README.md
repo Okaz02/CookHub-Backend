@@ -16,7 +16,7 @@ cookhub/
     └── src/
         ├── app.js            # Express アプリ定義・エラーハンドラ
         ├── routes/           # HTTPルーティング
-        ├── middleware/       # 認証・パラメータ検証・非同期ラッパー
+        ├── middleware/       # 認証・パラメータ検証・回数制限
         ├── schemas/          # ArkType による入力スキーマ（型・必須・上限の定義）
         ├── services/         # ビジネスロジック（権限判定・レスポンス整形）
         ├── clients/          # Dolt のバージョン管理操作
