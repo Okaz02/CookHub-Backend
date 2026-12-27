@@ -10,15 +10,30 @@ const trimToNull = (value) => {
     return trimmed === '' ? null : trimmed;
 };
 
-// max は DB の列幅に合わせる（超えると Dolt が黙って切り捨てる）。max 無しは TEXT 列
+// max は DB の列幅に合わせる（超えると Dolt が黙って切り捨てる）
 const requiredText = (max) => {
-    const length = max === undefined ? 'string >= 1' : `1 <= string <= ${max}`;
-    return type('string.trim').to(length);
+    return type('string.trim').to(`1 <= string <= ${max}`);
 };
 
 const optionalText = (max) => {
-    const length = max === undefined ? 'string' : `string <= ${max}`;
-    return type('string | null').pipe(trimToNull).to(`${length} | null`).default(null);
+    return type('string | null').pipe(trimToNull).to(`string <= ${max} | null`).default(null);
+};
+
+// TEXT 列の幅は文字数ではなくバイト数で決まる
+const TEXT_COLUMN_BYTES = 65535;
+
+const fitsTextColumn = (value, ctx) => {
+    const bytes = Buffer.byteLength(value ?? '');
+    return bytes <= TEXT_COLUMN_BYTES
+        || ctx.reject({ expected: `at most ${TEXT_COLUMN_BYTES} bytes`, actual: `${bytes} bytes` });
+};
+
+const requiredLongText = () => {
+    return type('string.trim').to('string >= 1').narrow(fitsTextColumn);
+};
+
+const optionalLongText = () => {
+    return type('string | null').pipe(trimToNull).narrow(fitsTextColumn).default(null);
 };
 
 const optionalUrl = (max) => {
@@ -41,7 +56,7 @@ const toNumber = (value, ctx) => {
 const optionalNumber = (max) => {
     return type('string | number | null')
         .pipe(trimToNull, toNumber)
-        .to(`number <= ${max} | null`)
+        .to(`0 <= number <= ${max} | null`)
         .default(null);
 };
 
@@ -73,14 +88,14 @@ const ingredientSchema = type({
 
 const stepSchema = type({
     id: optionalId(),
-    body: requiredText(),
+    body: requiredLongText(),
     image_url: optionalUrl(255)
 });
 
 // parent_recipe_id は service 層が :id から決める
 const recipeSchema = type({
     title: requiredText(255),
-    description: optionalText(),
+    description: optionalLongText(),
     default_branch: requiredText(255).default('main'),
     thumbnail: optionalUrl(255),
     recipe_status: type.enumerated('public', 'private', 'public_draft', 'private_draft').default('public'),
@@ -96,13 +111,13 @@ const forkTypeSchema = type('undefined').pipe(() => 'arrange').or(type.enumerate
 
 const pullRequestSchema = type({
     title: requiredText(255),
-    content: optionalText(),
+    content: optionalLongText(),
     commit_message: optionalText(255)
 });
 
 const issueSchema = type({
     title: requiredText(255),
-    content: optionalText(),
+    content: optionalLongText(),
     commit_message: optionalText(255)
 });
 

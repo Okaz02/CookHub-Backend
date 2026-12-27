@@ -302,8 +302,8 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 ```
 
 `username` は255文字までで `<` `>` と制御文字は使えない（Dolt コミットの author に入るため）。
-`email` はメールアドレスの形式で255文字まで、`password` は8〜72文字
-（bcrypt が73文字目以降を見ないため、黙って切り捨てずに弾く）。
+`email` はメールアドレスの形式で255文字まで、`password` は8文字以上72バイトまで
+（日本語は1文字3バイト。bcrypt が73バイト目以降を見ないため、黙って切り捨てずに弾く）。
 
 - `201`: 作成されたアカウント情報 + `token`
 - `400`: 必須項目不足・形式違い
@@ -347,11 +347,11 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 ```
 
 `recipe_status` は `public` / `private` / `public_draft` / `private_draft` のいずれか、
-`ingredients[].amount` は数値（`"3"` のような数字の文字列も
+`ingredients[].amount` は0以上の数値（`"3"` のような数字の文字列も
 受け付ける）。「少々」のように数量が無い材料は `amount` / `unit` を省略するか `null` にする。
 `thumbnail` / `steps[].image_url` は `http://` か `https://` で始まるURLのみ。
 文字列の長さはDBの列に合わせて、`title` / `thumbnail` / `key_name` / `value` / 材料名が255文字、
-`unit` が50文字まで。`commit_message` は送るなら空文字以外。
+`unit` が50文字まで、`description` / `steps[].body` は65535バイトまで。`commit_message` は送るなら空文字以外。
 `fork_type` は送っても無視され、常に `original` で作られる（`arrange` / `port` はフォークでのみ付く）。
 
 - `201`: `{ "ok": true, "commit": "<コミットハッシュ>", "data": {...} }`

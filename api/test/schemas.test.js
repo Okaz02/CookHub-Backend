@@ -24,6 +24,26 @@ test('ユーザー名に < > や制御文字は使えず、パスワードは8�
     assert.ok(registerSchema({ ...valid, password: 'short' }) instanceof ArkErrors);
 });
 
+test('パスワードは72バイトまで', () => {
+    const account = { username: 'tanaka', email: 'tanaka@example.com' };
+    assert.ok(!(registerSchema({ ...account, password: 'あ'.repeat(24) }) instanceof ArkErrors));
+    const tooLong = registerSchema({ ...account, password: 'あ'.repeat(25) });
+    assert.equal(tooLong.summary, 'password must be at most 72 bytes (was 75 bytes)');
+});
+
+test('数量は0以上、長文は TEXT 列に入る長さまで', () => {
+    const withAmount = (amount) => recipeSchema({ title: 'a', ingredients: [{ name: 'b', amount }] });
+    assert.ok(!(withAmount(0) instanceof ArkErrors));
+    assert.ok(!(withAmount(null) instanceof ArkErrors));
+    assert.ok(withAmount(-1) instanceof ArkErrors);
+    assert.ok(withAmount('-Infinity') instanceof ArkErrors);
+
+    assert.ok(!(recipeSchema({ title: 'a', description: 'あ'.repeat(21845) }) instanceof ArkErrors));
+    assert.ok(recipeSchema({ title: 'a', description: 'あ'.repeat(21846) }) instanceof ArkErrors);
+    assert.ok(recipeSchema({ title: 'a', steps: [{ body: 'あ'.repeat(21846) }] }) instanceof ArkErrors);
+    assert.equal(recipeSchema({ title: 'a', description: '  ' }).description, null);
+});
+
 test('マージの expected_digest は64桁の16進数か省略', () => {
     assert.equal(mergeSchema({}).expected_digest, null);
     assert.ok(mergeSchema({ expected_digest: 'x' }) instanceof ArkErrors);
