@@ -45,10 +45,6 @@ const optionalNumber = (max) => {
         .default(null);
 };
 
-const requiredId = () => {
-    return type('string | number').pipe(toNumber).to('number.integer >= 1');
-};
-
 // 更新時に残す既存行の ID。新しく足す行は null
 const optionalId = () => {
     return type('string | number | null')
@@ -60,20 +56,6 @@ const optionalId = () => {
 // 省略は現状維持、[] は全削除として db 層が扱う
 const rows = (rowSchema) => {
     return rowSchema.array().optional();
-};
-
-const branchName = () => {
-    return requiredText(255).default('main');
-};
-
-const commitHash = () => {
-    return type(/^[0-9a-zA-Z]{1,64}$/);
-};
-
-// .default() はオブジェクトの項目にしか効かないので、単体で使う forkTypeSchema 用に undefined を fallback に読み替える
-const oneOf = (values, fallback) => {
-    const value = type.enumerated(...values);
-    return fallback === undefined ? value : type('undefined').pipe(() => fallback).or(value);
 };
 
 const environmentSchema = type({
@@ -99,17 +81,18 @@ const stepSchema = type({
 const recipeSchema = type({
     title: requiredText(255),
     description: optionalText(),
-    default_branch: branchName(),
+    default_branch: requiredText(255).default('main'),
     thumbnail: optionalUrl(255),
-    recipe_status: oneOf(['public', 'private', 'public_draft', 'private_draft']).default('public'),
-    fork_type: oneOf(['original', 'arrange', 'port'], 'original').default('original'), // port = 別の環境・人数に作り直したもの
+    recipe_status: type.enumerated('public', 'private', 'public_draft', 'private_draft').default('public'),
+    fork_type: type.enumerated('original', 'arrange', 'port').default('original'), // port = 別の環境・人数に作り直したもの
     environment: rows(environmentSchema),
     ingredients: rows(ingredientSchema),
     steps: rows(stepSchema),
     commit_message: optionalText(255)
 });
 
-const forkTypeSchema = oneOf(['arrange', 'port'], 'arrange');
+// .default() はオブジェクトの項目にしか効かない
+const forkTypeSchema = type('undefined').pipe(() => 'arrange').or(type.enumerated('arrange', 'port'));
 
 const pullRequestSchema = type({
     title: requiredText(255),
@@ -133,11 +116,11 @@ const mergeSchema = commitMessageSchema.merge({
 
 // :id は /pull-request 系だけプルリクエスト ID
 const recipeParamsSchema = type({
-    id: requiredId()
+    id: type('string | number').pipe(toNumber).to('number.integer >= 1')
 });
 
 const commitParamsSchema = recipeParamsSchema.merge({
-    commitId: commitHash()
+    commitId: type(/^[0-9a-zA-Z]{1,64}$/)
 });
 
 module.exports = {
