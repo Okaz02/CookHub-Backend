@@ -46,7 +46,7 @@ function toRecipe(row, viewerId) {
         stars_count: row.stars_count,
         created_at: row.created_at,
         updated_at: row.updated_at,
-        // getRecipeById のときだけ付いてくる
+        // 詳細のときだけ付いてくる
         environment: row.environment,
         ingredients: row.ingredients,
         steps: row.steps,
@@ -118,7 +118,7 @@ function toMergeDigest(recipe) {
 }
 
 async function requireRecipePermission(recipeId, viewerId, permission, action) {
-    const row = await recipeDb.getRecipeById(recipeId);
+    const row = await recipeDb.getRecipeRowById(recipeId);
     if (!row) {
         throw httpError(404, 'レシピが見つかりません');
     }
@@ -180,6 +180,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const source = await requireViewableRecipe(recipeId, userId);
 
     const recipe = recipeSchema.assert({
+        ...await recipeDb.getRecipeChildren(recipeId),
         ...source,
         ...payload,
         title: payload.title ?? source.title,
@@ -209,8 +210,13 @@ async function searchRecipesByCurrentUser(userId) {
 
 async function getCheckedRecipeDetail(recipeId, viewerId) {
     const row = await requireViewableRecipe(recipeId, viewerId);
-    const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
-    return { ok: true, data: { ...toRecipe(row, viewerId), starred } };
+    const [children, [latestCommit], starred] = await Promise.all([
+        recipeDb.getRecipeChildren(recipeId),
+        recipeDb.listCommitsByRecipeId(recipeId, 1),
+        viewerId != null && recipeDb.isRecipeStarred(recipeId, viewerId)
+    ]);
+    const recipe = toRecipe({ ...row, ...children, latest_commit: latestCommit ?? null }, viewerId);
+    return { ok: true, data: { ...recipe, starred } };
 }
 
 async function getCheckedRecipeCommits(recipeId, viewerId) {

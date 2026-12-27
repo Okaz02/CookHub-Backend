@@ -25,19 +25,27 @@ const recipes = {
     3: recipeRow({ recipe_id: 3, user_id: 30, username: 'd', title: '肉じゃが4人分', parent_recipe_id: 2, fork_type: 'port', environment: [{ id: 3, key_name: '人数', value: '4人分' }] })
 };
 
+const children = ({ environment, ingredients, steps }) => ({ environment, ingredients, steps });
+
+function withoutDetails({ environment, ingredients, steps, latest_commit, ...row }) {
+    return row;
+}
+
 const pullRequest = {
     id: 7, target_recipe_id: 1, source_recipe_id: 2, user_id: 20, username: 'c', title: '砂糖を減らす', content: null,
     status: 'open', target_owner_id: 10, target_recipe_status: 'public', target_title: '肉じゃが',
     source_owner_id: 20, source_recipe_status: 'private', source_title: '秘密の肉じゃが'
 };
 
-const state = { updates: [], merges: [] };
+const state = { created: [], updates: [], merges: [] };
 
 mockModule('db/rateLimitDb.js', memoryRateLimitDb());
 mockModule('db/recipeDb.js', {
     getRecipeById: async (id) => recipes[id] ?? null,
-    getRecipeRowById: async (id) => recipes[id] ?? null,
-    listRecipesByParentIds: async (ids) => Object.values(recipes).filter((row) => ids.includes(row.parent_recipe_id)),
+    getRecipeRowById: async (id) => (recipes[id] ? withoutDetails(recipes[id]) : null),
+    getRecipeChildren: async (id) => children(recipes[id]),
+    listCommitsByRecipeId: async () => [{ commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'e', date: 'd' }],
+    listRecipesByParentIds: async (ids) => Object.values(recipes).filter((row) => ids.includes(row.parent_recipe_id)).map(withoutDetails),
     listEnvironmentByRecipeIds: async (ids) => ids.flatMap((id) => recipes[id].environment.map((env) => ({ recipe_id: id, ...env }))),
     isRecipeStarred: async () => false,
     getCommitByRecipeId: async (recipeId, hash) => (
@@ -55,7 +63,10 @@ mockModule('db/recipeDb.js', {
         state.updates.push({ recipeId, recipe, message });
         return { commit: 'h' };
     },
-    createRecipe: async (ownerId, recipe) => ({ commit: 'h', recipe: { ...recipes[1], recipe_id: 9, user_id: ownerId, fork_type: recipe.fork_type, recipe_status: recipe.recipe_status } }),
+    createRecipe: async (ownerId, recipe) => {
+        state.created.push(recipe);
+        return { commit: 'h', recipe: { ...recipes[1], recipe_id: 9, user_id: ownerId, fork_type: recipe.fork_type, recipe_status: recipe.recipe_status } };
+    },
     getPullRequestById: async (id) => (id === pullRequest.id ? pullRequest : null),
     listPullRequestsByTargetRecipeId: async () => [pullRequest],
     mergePullRequest: async (prId, source, target) => {
@@ -151,13 +162,19 @@ test('以前の版に戻せるのはオーナーだけで、公開状態は変�
     assert.equal(recipe.recipe_status, 'public');
 });
 
+test('フォークは送らなかった材料を元レシピから引き継ぐ', async () => {
+    const res = await app.call('POST', '/recipes/1/fork', { token: OTHER_TOKEN, body: { title: 'x' } });
+    assert.equal(res.status, 201);
+    assert.equal(state.created.at(-1).ingredients[0].name, '砂糖');
+});
+
 test('500 では内部のエラー内容を返さない', async (t) => {
     t.mock.method(console, 'error', () => {});
     const res = await app.call('GET', '/recipes/abc');
     assert.equal(res.status, 400);
 
     const recipeDb = require('../src/db/recipeDb');
-    t.mock.method(recipeDb, 'getRecipeById', async () => {
+    t.mock.method(recipeDb, 'getRecipeRowById', async () => {
         throw new Error('ER_SECRET internal detail');
     });
     const failed = await app.call('GET', '/recipes/1');

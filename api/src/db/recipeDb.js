@@ -515,6 +515,7 @@ async function createIssue(recipeId, userId, issue, commitMessage) {
     return { commit, issue: created };
 }
 
+    getRecipeChildren,
 module.exports = {
     createRecipe,
     listCommitsByRecipeId,
