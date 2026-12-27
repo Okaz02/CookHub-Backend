@@ -339,23 +339,15 @@ async function deleteRecipeById(recipeId, userId, commitMessage) {
 }
 
 async function applyRecipeUpdate(connection, recipeId, recipe) {
-    await connection.execute(
-        `UPDATE recipes
-         SET title = ?,
-             description = ?,
-             default_branch = ?,
-             recipe_status = ?,
-             thumbnail = ?
-         WHERE recipe_id = ?`,
-        [
-            recipe.title,
-            recipe.description,
-            recipe.default_branch,
-            recipe.recipe_status,
-            recipe.thumbnail,
-            recipeId
-        ]
-    );
+const UPDATABLE_COLUMNS = ['title', 'description', 'default_branch', 'recipe_status', 'thumbnail'];
+
+    const columns = UPDATABLE_COLUMNS.filter((column) => recipe[column] !== undefined);
+    if (columns.length > 0) {
+        await connection.execute(
+            `UPDATE recipes SET ${columns.map((column) => `${column} = ?`).join(', ')} WHERE recipe_id = ?`,
+            [...columns.map((column) => recipe[column]), recipeId]
+        );
+    }
 
     await syncAllChildRows(connection, recipeId, recipe);
 }
@@ -437,7 +429,6 @@ async function createPullRequest(sourceRecipeId, targetRecipeId, userId, pullReq
 // merged_commit_hash は --skip-empty で null になり得るので、マージ済みかは status で見る
 async function mergePullRequest(prId, source, target, userId, commitMessage) {
     const mergedContent = {
-        ...target,
         description: source.description,
         environment: source.environment,
         ingredients: source.ingredients,

@@ -254,10 +254,14 @@ async function applyCheckedRecipeUpdate(userId, recipeId, existing, input, defau
         fork_type: existing.fork_type
     });
     const message = recipe.commit_message || defaultMessage(recipe);
+    // 変わっていない列まで書くと、同時に行われた別の編集を古い値に戻してしまう
+    const changes = Object.fromEntries(
+        Object.entries(recipe).filter(([key, value]) => value !== existing[key])
+    );
 
     let commit;
     try {
-        ({ commit } = await recipeDb.updateRecipeById(recipeId, userId, recipe, message));
+        ({ commit } = await recipeDb.updateRecipeById(recipeId, userId, changes, message));
     } catch (error) {
         throw toDuplicateNameError(error);
     }

@@ -159,7 +159,13 @@ test('以前の版に戻せるのはオーナーだけで、公開状態は変�
     const { recipe } = state.updates.at(-1);
     assert.equal(recipe.description, 'old');
     assert.equal(recipe.ingredients[0].amount, 20);
-    assert.equal(recipe.recipe_status, 'public');
+    assert.equal(recipe.recipe_status, undefined);
+});
+
+test('更新では変わった列だけを書き込む', async () => {
+    const res = await app.call('PATCH', '/recipes/1', { token: OWNER_TOKEN, body: { title: '肉じゃが', description: 'new' } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(state.updates.at(-1).recipe, { description: 'new', commit_message: null });
 });
 
 test('フォークは送らなかった材料を元レシピから引き継ぐ', async () => {
