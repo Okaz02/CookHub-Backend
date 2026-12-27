@@ -2,13 +2,9 @@ const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 
 // アカウント情報のうち外部に返してよい列
-const ACCOUNT_COLUMNS = ['user_id', 'username', 'email', 'is_active', 'created_at', 'updated_at'];
+const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.is_active, a.created_at, a.updated_at';
 
 const TOKEN_TOUCH_INTERVAL_HOURS = 1;
-
-function accountColumns(alias) {
-    return ACCOUNT_COLUMNS.map((column) => `${alias}.${column}`).join(', ');
-}
 
 async function createAccount(username, email, passwordHash) {
     const userId = await withTransaction(async (connection) => {
@@ -22,12 +18,12 @@ async function createAccount(username, email, passwordHash) {
         );
         return result.insertId;
     });
-    return await getAccountById(userId);
+    return getAccountById(userId);
 }
 
 async function getAccountById(userId) {
     const [rows] = await pool.execute(
-        `SELECT ${accountColumns('a')} FROM accounts a WHERE a.user_id = ?`,
+        `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.user_id = ?`,
         [userId]
     );
     return rows[0] || null;
@@ -35,7 +31,7 @@ async function getAccountById(userId) {
 
 async function getAccountCredentialsByUsername(username) {
     const [rows] = await pool.execute(
-        `SELECT ${accountColumns('a')}, c.password_hash
+        `SELECT ${ACCOUNT_COLUMNS}, c.password_hash
          FROM accounts a
          JOIN account_credentials c ON c.user_id = a.user_id
          WHERE a.username = ?`,
@@ -62,7 +58,7 @@ async function deleteExpiredAccessTokens(userId) {
 
 async function getAccountByTokenHash(tokenHash) {
     const [rows] = await pool.execute(
-        `SELECT ${accountColumns('a')}
+        `SELECT ${ACCOUNT_COLUMNS}
          FROM auth_tokens t
          JOIN accounts a ON a.user_id = t.user_id
          WHERE t.token_hash = ? AND t.expires_at > NOW()`,

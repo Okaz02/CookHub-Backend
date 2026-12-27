@@ -121,7 +121,7 @@ function matchExistingRows(rows, existingIds) {
     const available = new Set(existingIds);
 
     const targetIds = rows.map((row) => {
-        if (row.id != null && available.has(row.id)) {
+        if (available.has(row.id)) {
             available.delete(row.id);
             return row.id;
         }
@@ -155,7 +155,7 @@ async function syncChildRows(connection, recipeId, tableKey, rows) {
         }
     }
 
-    const keptIds = new Set(targetIds.filter((id) => id != null));
+    const keptIds = new Set(targetIds);
     const removedIds = existingIds.filter((id) => !keptIds.has(id));
     if (removedIds.length > 0) {
         await connection.query(child.deleteIds, [removedIds]);
@@ -203,7 +203,7 @@ async function createRecipe(ownerId, recipe, parentRecipeId, commitMessage) {
     return { commit, recipe: await getRecipeRowById(recipeId) };
 }
 
-async function listRecentRecipes(limit = 100) {
+async function listRecentRecipes(limit) {
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
          WHERE r.recipe_status = 'public'
@@ -224,7 +224,7 @@ async function listRecipesByOwnerId(ownerId) {
     return rows;
 }
 
-async function listCommitsByRecipeId(recipeId, limit = 100) {
+async function listCommitsByRecipeId(recipeId, limit) {
     const [rows] = await pool.query(COMMIT_LIST_SELECT, [...recipeCommitParams(recipeId), limit]);
     return rows;
 }
@@ -246,17 +246,9 @@ async function getCommitByRecipeId(recipeId, commitHash) {
     return { ...logs[0], changes: { info, environment, ingredients, steps } };
 }
 
-function asOfClause(commitHash) {
-    return commitHash ? ' AS OF ?' : '';
-}
-
-function asOfParams(commitHash, params) {
-    return commitHash ? [commitHash, ...params] : params;
-}
-
-async function getRecipeChildren(recipeId, commitHash = null) {
-    const asOf = asOfClause(commitHash);
-    const params = asOfParams(commitHash, [recipeId]);
+async function getRecipeChildren(recipeId, commitHash) {
+    const asOf = commitHash ? ' AS OF ?' : '';
+    const params = commitHash ? [commitHash, recipeId] : [recipeId];
     const [[environment], [ingredients], [steps]] = await Promise.all([
         pool.query(
             `SELECT id, key_name, value FROM recipe_environment${asOf} WHERE recipe_id = ? ORDER BY sort_order`,
@@ -308,10 +300,6 @@ async function getRecipeSnapshot(recipeId, commitHash) {
 }
 
 async function listEnvironmentByRecipeIds(recipeIds) {
-    if (recipeIds.length === 0) {
-        return [];
-    }
-
     const [rows] = await pool.query(
         `SELECT recipe_id, key_name, value
          FROM recipe_environment
@@ -323,10 +311,6 @@ async function listEnvironmentByRecipeIds(recipeIds) {
 }
 
 async function listRecipesByParentIds(parentIds) {
-    if (parentIds.length === 0) {
-        return [];
-    }
-
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
          WHERE r.parent_recipe_id IN (?)
@@ -381,11 +365,6 @@ async function updateRecipeById(recipeId, userId, recipe, commitMessage) {
 
     const commit = await commitDolt(commitMessage, userId);
     return { commit };
-}
-
-// 取り込む側の id は取り込まれる側の行を指していない
-function withoutRowIds(rows) {
-    return rows.map((row) => ({ ...row, id: null }));
 }
 
 const PULL_REQUEST_SELECT = `
@@ -460,9 +439,9 @@ async function mergePullRequest(prId, source, target, userId, commitMessage) {
     const mergedContent = {
         ...target,
         description: source.description,
-        environment: withoutRowIds(source.environment),
-        ingredients: withoutRowIds(source.ingredients),
-        steps: withoutRowIds(source.steps)
+        environment: source.environment,
+        ingredients: source.ingredients,
+        steps: source.steps
     };
 
     await withTransaction(async (connection) => {

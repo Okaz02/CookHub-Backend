@@ -5,23 +5,14 @@ async function commitDolt(message, userId) {
         return null;
     }
 
-    let author = process.env.DOLT_COMMIT_AUTHOR ?? 'cookhub-api <api@cookhub.local>';
-    if (userId != null) {
-        const [accounts] = await pool.query(
-            'SELECT username, email FROM accounts WHERE user_id = ?',
-            [Number(userId)]
-        );
-        if (accounts[0]) {
-            author = `${accounts[0].username} <${accounts[0].email}>`;
-        }
-    }
+    const [[account]] = await pool.query('SELECT username, email FROM accounts WHERE user_id = ?', [userId]);
 
     try {
         const [rows] = await pool.query('CALL DOLT_COMMIT(?, ?, ?, ?, ?, ?)', [
             '-A',
             '--skip-empty',
             '--author',
-            author,
+            `${account.username} <${account.email}>`,
             '-m',
             message
         ]);

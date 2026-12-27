@@ -5,7 +5,7 @@ function httpError(status, message) {
 }
 
 function isDuplicateEntry(error) {
-    return error.code === 'ER_DUP_ENTRY' || error.errno === 1062;
+    return error.code === 'ER_DUP_ENTRY';
 }
 
 module.exports = { httpError, isDuplicateEntry };

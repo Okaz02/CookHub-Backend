@@ -6,8 +6,6 @@ const pool = mysql.createPool({
     user: process.env.DOLT_USER,
     password: process.env.DOLT_PASSWORD,
     database: process.env.DOLT_DATABASE,
-    waitForConnections: true,
-    connectionLimit: 10,
     timezone: 'Z',
     decimalNumbers: true,
     typeCast(field, next) {
@@ -17,10 +15,6 @@ const pool = mysql.createPool({
         }
         return next();
     }
-});
-
-pool.on('error', (error) => {
-    console.error('Dolt の予期しない接続エラー:', error);
 });
 
 module.exports = { pool };
