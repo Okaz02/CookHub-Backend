@@ -1,4 +1,3 @@
-const { ArkErrors } = require('arktype');
 const { getAccountBySession } = require('../services/accountService');
 const { accessTokenSchema } = require('../schemas/accountSchemas');
 const { httpError } = require('../utils/httpError');
@@ -14,45 +13,34 @@ function extractCredential(req) {
     return cookieToken ? { token: cookieToken, viaCookie: true } : null;
 }
 
-async function authenticate(req, credential, next) {
-    const token = accessTokenSchema(credential.token);
-    if (token instanceof ArkErrors) {
-        next(httpError(401, 'トークンが無効です'));
-        return;
+async function authenticate(req, { token, viaCookie }) {
+    if (!accessTokenSchema.allows(token)) {
+        throw httpError(401, 'トークンが無効です');
     }
-    if (credential.viaCookie && !isWebClient(req)) {
-        next(httpError(403, '不正なリクエストです'));
-        return;
+    if (viaCookie && !isWebClient(req)) {
+        throw httpError(403, '不正なリクエストです');
     }
 
-    try {
-        req.account = await getAccountBySession(token);
-        req.accessToken = token;
-        next();
-    } catch (error) {
-        next(error);
-    }
+    req.account = await getAccountBySession(token);
+    req.accessToken = token;
 }
 
 async function requireAuth(req, res, next) {
     const credential = extractCredential(req);
     if (!credential) {
-        next(httpError(401, '認証が必要です'));
-        return;
+        throw httpError(401, '認証が必要です');
     }
 
-    await authenticate(req, credential, next);
+    await authenticate(req, credential);
+    next();
 }
 
 async function optionalAuth(req, res, next) {
     const credential = extractCredential(req);
-    if (!credential) {
-        req.account = null;
-        next();
-        return;
+    if (credential) {
+        await authenticate(req, credential);
     }
-
-    await authenticate(req, credential, next);
+    next();
 }
 
 module.exports = { requireAuth, optionalAuth };

@@ -4,7 +4,6 @@ require('dotenv').config();
 require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const express = require('express');
 const cors = require('cors');
-const { ArkErrors } = require('arktype');
 
 const config = require('./config');
 const accountRoutes = require('./routes/accountRoutes');
@@ -21,16 +20,9 @@ app.use(express.json({ limit: '200kb' }));
 app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
 
-// .assert() で投げられた ArkErrors は TraversalError に包まれて来る
-function toSchemaIssues(error) {
-    return error instanceof ArkErrors ? error : error?.arkErrors;
-}
-
-// eslint-disable-next-line no-unused-vars
 app.use((error, req, res, next) => {
-    const issues = toSchemaIssues(error);
-    if (issues) {
-        res.status(400).json({ error: issues.summary });
+    if (error.arkErrors) {
+        res.status(400).json({ error: error.arkErrors.summary });
         return;
     }
 
