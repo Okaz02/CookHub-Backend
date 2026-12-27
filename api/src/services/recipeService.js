@@ -179,8 +179,8 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const source = await requireViewableRecipe(recipeId, userId);
 
     const recipe = recipeSchema.assert({
-        ...await recipeDb.getRecipeChildren(recipeId),
         ...source,
+        ...await recipeDb.getRecipeChildren(recipeId),
         ...payload,
         title: payload.title ?? source.title,
         fork_type: forkTypeSchema.assert(payload.fork_type)
@@ -305,12 +305,13 @@ async function deleteCheckedRecipe(userId, recipeId) {
     return { ok: true, commit, data: { id: existing.recipe_id } };
 }
 
-async function getCheckedRecipeFamily(recipeId, viewerId) {
-    const { environment, ingredients, steps, latest_commit, ...current } = await requireViewableRecipe(recipeId, viewerId);
-
+async function collectFamilyRows(current) {
     const rowsById = new Map([[current.recipe_id, current]]);
     let root = current;
     while (root.parent_recipe_id != null && !rowsById.has(root.parent_recipe_id)) {
+        if (rowsById.size >= MAX_FAMILY_NODES) {
+            return { rowsById, truncated: true };
+        }
         const parent = await recipeDb.getRecipeRowById(root.parent_recipe_id);
         if (!parent) {
             break;
@@ -321,36 +322,42 @@ async function getCheckedRecipeFamily(recipeId, viewerId) {
 
     let frontier = [root.recipe_id];
     const expanded = new Set();
-    let truncated = false;
     while (frontier.length > 0) {
-        if (rowsById.size >= MAX_FAMILY_NODES) {
-            truncated = true;
-            break;
-        }
         frontier.forEach((id) => expanded.add(id));
-        const children = await recipeDb.listRecipesByParentIds(frontier);
-        children.forEach((child) => rowsById.set(child.recipe_id, child));
+        const children = await recipeDb.listRecipesByParentIds(frontier, MAX_FAMILY_NODES + 1);
+        for (const child of children) {
+            if (!rowsById.has(child.recipe_id) && rowsById.size >= MAX_FAMILY_NODES) {
+                return { rowsById, truncated: true };
+            }
+            rowsById.set(child.recipe_id, child);
+        }
         frontier = children
             .map((child) => child.recipe_id)
             .filter((id) => !expanded.has(id));
     }
 
-    const isVisible = (row) => toPermissions(row, viewerId).pull;
-    const nearestVisibleAncestorId = (row) => {
-        let parentId = row.parent_recipe_id;
-        const visited = new Set();
-        while (parentId != null && rowsById.has(parentId) && !visited.has(parentId)) {
-            visited.add(parentId);
-            const parent = rowsById.get(parentId);
-            if (isVisible(parent)) {
-                return parentId;
-            }
-            parentId = parent.parent_recipe_id;
-        }
-        return null;
-    };
+    return { rowsById, truncated: false };
+}
 
-    const visibleRows = [...rowsById.values()].filter(isVisible);
+function findVisibleAncestorId(row, rowsById, viewerId) {
+    const visited = new Set();
+    let parentId = row.parent_recipe_id;
+    while (rowsById.has(parentId) && !visited.has(parentId)) {
+        visited.add(parentId);
+        const parent = rowsById.get(parentId);
+        if (toPermissions(parent, viewerId).pull) {
+            return parentId;
+        }
+        parentId = parent.parent_recipe_id;
+    }
+    return null;
+}
+
+async function getCheckedRecipeFamily(recipeId, viewerId) {
+    const current = await requireViewableRecipe(recipeId, viewerId);
+    const { rowsById, truncated } = await collectFamilyRows(current);
+
+    const visibleRows = [...rowsById.values()].filter((row) => toPermissions(row, viewerId).pull);
     const environments = await recipeDb.listEnvironmentByRecipeIds(visibleRows.map((row) => row.recipe_id));
     const environmentByRecipeId = new Map(visibleRows.map((row) => [row.recipe_id, []]));
     environments.forEach(({ recipe_id, key_name, value }) => {
@@ -360,7 +367,7 @@ async function getCheckedRecipeFamily(recipeId, viewerId) {
     const nodes = visibleRows.map((row) => ({
         ...toRecipe(row, viewerId),
         environment: environmentByRecipeId.get(row.recipe_id),
-        tree_parent_id: nearestVisibleAncestorId(row)
+        tree_parent_id: findVisibleAncestorId(row, rowsById, viewerId)
     }));
 
     return { ok: true, data: { current_id: current.recipe_id, nodes, truncated } };

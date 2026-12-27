@@ -180,6 +180,21 @@ test('コミットの作者のメールアドレスは返さない', async () =>
     assert.equal(body.data.ingredients.length, 1);
 });
 
+test('家系図は2000件で打ち切る', async (t) => {
+    const recipeDb = require('../src/db/recipeDb');
+    const forks = Array.from({ length: 2001 }, (_, i) => withoutDetails(recipeRow({ recipe_id: 100 + i, user_id: 30, parent_recipe_id: 1 })));
+    let count = 1999;
+    t.mock.method(recipeDb, 'listRecipesByParentIds', async (ids) => (ids.includes(1) ? forks.slice(0, count) : []));
+    t.mock.method(recipeDb, 'listEnvironmentByRecipeIds', async () => []);
+
+    const full = await app.call('GET', '/recipes/1/family');
+    assert.deepEqual([full.body.data.nodes.length, full.body.data.truncated], [2000, false]);
+
+    count = 2000;
+    const over = await app.call('GET', '/recipes/1/family');
+    assert.deepEqual([over.body.data.nodes.length, over.body.data.truncated], [2000, true]);
+});
+
 test('500 では内部のエラー内容を返さない', async (t) => {
     t.mock.method(console, 'error', () => {});
     const res = await app.call('GET', '/recipes/abc');

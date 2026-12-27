@@ -310,12 +310,13 @@ async function listEnvironmentByRecipeIds(recipeIds) {
     return rows;
 }
 
-async function listRecipesByParentIds(parentIds) {
+async function listRecipesByParentIds(parentIds, limit) {
     const [rows] = await pool.query(
         `${RECIPE_SELECT}
          WHERE r.parent_recipe_id IN (?)
-         ORDER BY r.created_at`,
-        [parentIds]
+         ORDER BY r.created_at
+         LIMIT ?`,
+        [parentIds, limit]
     );
     return rows;
 }
@@ -338,9 +339,9 @@ async function deleteRecipeById(recipeId, userId, commitMessage) {
     return { commit };
 }
 
-async function applyRecipeUpdate(connection, recipeId, recipe) {
 const UPDATABLE_COLUMNS = ['title', 'description', 'default_branch', 'recipe_status', 'thumbnail'];
 
+async function applyRecipeUpdate(connection, recipeId, recipe) {
     const columns = UPDATABLE_COLUMNS.filter((column) => recipe[column] !== undefined);
     if (columns.length > 0) {
         await connection.execute(
@@ -506,7 +507,6 @@ async function createIssue(recipeId, userId, issue, commitMessage) {
     return { commit, issue: created };
 }
 
-    getRecipeChildren,
 module.exports = {
     createRecipe,
     listCommitsByRecipeId,
@@ -515,6 +515,7 @@ module.exports = {
     listRecipesByOwnerId,
     getRecipeById,
     getRecipeRowById,
+    getRecipeChildren,
     getRecipeSnapshot,
     listRecipesByParentIds,
     listEnvironmentByRecipeIds,
