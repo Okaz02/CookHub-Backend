@@ -12,6 +12,10 @@ const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
 
+function canViewByStatus(ownerId, recipeStatus, viewerId) {
+    return (viewerId != null && ownerId === viewerId) || recipeStatus === 'public';
+}
+
 // push / pull は git から借りた名前で、push = 書き換え可、pull = 閲覧可
 function toPermissions(row, viewerId) {
     const admin = viewerId != null && row.user_id === viewerId;
@@ -19,12 +23,12 @@ function toPermissions(row, viewerId) {
     return {
         admin,
         push: admin,
-        pull: admin || row.recipe_status === 'public'
+        pull: canViewByStatus(row.user_id, row.recipe_status, viewerId)
     };
 }
 
-function toRecipe(row, viewerId = null) {
-    const recipe = {
+function toRecipe(row, viewerId) {
+    return {
         id: row.recipe_id,
         title: row.title,
         description: row.description,
@@ -41,24 +45,13 @@ function toRecipe(row, viewerId = null) {
         parent_recipe_id: row.parent_recipe_id ?? null,
         stars_count: row.stars_count,
         created_at: row.created_at,
-        updated_at: row.updated_at
+        updated_at: row.updated_at,
+        // getRecipeById のときだけ付いてくる
+        environment: row.environment,
+        ingredients: row.ingredients,
+        steps: row.steps,
+        latest_commit: row.latest_commit && toCommit(row.latest_commit)
     };
-
-    // getRecipeById のときだけ付いてくる
-    if (row.environment !== undefined) {
-        recipe.environment = row.environment;
-    }
-    if (row.ingredients !== undefined) {
-        recipe.ingredients = row.ingredients;
-    }
-    if (row.steps !== undefined) {
-        recipe.steps = row.steps;
-    }
-    if (row.latest_commit !== undefined) {
-        recipe.latest_commit = row.latest_commit ? toCommit(row.latest_commit) : null;
-    }
-
-    return recipe;
 }
 
 // Gitea のコミット表現に合わせる
@@ -86,11 +79,7 @@ function toRecipeContent(row) {
     };
 }
 
-function canViewByStatus(ownerId, recipeStatus, viewerId) {
-    return (viewerId != null && ownerId === viewerId) || recipeStatus === 'public';
-}
-
-function toPullRequest(row, viewerId = null) {
+function toPullRequest(row, viewerId) {
     const canViewSource = canViewByStatus(row.source_owner_id, row.source_recipe_status, viewerId)
         || row.target_owner_id === viewerId;
     const canViewTarget = canViewByStatus(row.target_owner_id, row.target_recipe_status, viewerId)
@@ -189,14 +178,12 @@ async function createCheckedIssue(userId, recipeId, payload = {}) {
 
 async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const source = await requireViewableRecipe(recipeId, userId);
-    const input = payload ?? {};
-    const forkType = forkTypeSchema.assert(input.fork_type);
 
     const recipe = recipeSchema.assert({
         ...source,
-        ...input,
-        title: input.title ?? source.title,
-        fork_type: forkType
+        ...payload,
+        title: payload.title ?? source.title,
+        fork_type: forkTypeSchema.assert(payload.fork_type)
     });
 
     const kind = recipe.fork_type === 'port' ? '移植' : 'アレンジ';
@@ -206,7 +193,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     return saveRecipe(userId, recipe, source.recipe_id, message);
 }
 
-async function searchRecipesByStars(viewerId = null) {
+async function searchRecipesByStars(viewerId) {
     const rows = await recipeDb.listRecentRecipes(100);
     const data = rows
         .map((row) => toRecipe(row, viewerId))
@@ -220,19 +207,19 @@ async function searchRecipesByCurrentUser(userId) {
     return { ok: true, data };
 }
 
-async function getCheckedRecipeDetail(recipeId, viewerId = null) {
+async function getCheckedRecipeDetail(recipeId, viewerId) {
     const row = await requireViewableRecipe(recipeId, viewerId);
     const starred = viewerId != null && await recipeDb.isRecipeStarred(recipeId, viewerId);
     return { ok: true, data: { ...toRecipe(row, viewerId), starred } };
 }
 
-async function getCheckedRecipeCommits(recipeId, viewerId = null) {
+async function getCheckedRecipeCommits(recipeId, viewerId) {
     await requireViewableRecipe(recipeId, viewerId);
     const rows = await recipeDb.listCommitsByRecipeId(recipeId, 100);
     return { ok: true, data: rows.map(toCommit) };
 }
 
-async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
+async function getCheckedRecipeCommit(recipeId, commitId, viewerId) {
     await requireViewableRecipe(recipeId, viewerId);
 
     const row = await recipeDb.getCommitByRecipeId(recipeId, commitId);
@@ -246,25 +233,17 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
         data: {
             ...toCommit(row),
             changes: row.changes,
-            snapshot: snapshot ? toRecipeContent(snapshot) : null
+            snapshot
         }
-    };
-}
-
-function toRecipeInput(row) {
-    return {
-        title: row.title,
-        description: row.description,
-        default_branch: row.default_branch,
-        thumbnail: row.thumbnail,
-        recipe_status: row.recipe_status,
-        fork_type: row.fork_type
     };
 }
 
 async function applyCheckedRecipeUpdate(userId, recipeId, existing, input, defaultMessage) {
     const recipe = recipeSchema.assert({
-        ...toRecipeInput(existing),
+        description: existing.description,
+        default_branch: existing.default_branch,
+        thumbnail: existing.thumbnail,
+        recipe_status: existing.recipe_status,
         ...input,
         title: input.title ?? existing.title,
         fork_type: existing.fork_type
@@ -285,14 +264,14 @@ async function applyCheckedRecipeUpdate(userId, recipeId, existing, input, defau
 async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     const existing = await requireAdministrableRecipe(recipeId, userId, '編集');
     return applyCheckedRecipeUpdate(
-        userId, recipeId, existing, payload ?? {},
+        userId, recipeId, existing, payload,
         (recipe) => `レシピ更新: ${recipe.title}`
     );
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     const existing = await requireAdministrableRecipe(recipeId, userId, '復元');
-    const { commit_message } = commitMessageSchema.assert(payload ?? {});
+    const { commit_message } = commitMessageSchema.assert(payload);
 
     const commitRow = await recipeDb.getCommitByRecipeId(recipeId, commitId);
     const snapshot = commitRow ? await recipeDb.getRecipeSnapshot(recipeId, commitId) : null;
@@ -303,12 +282,8 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     return applyCheckedRecipeUpdate(
         userId, recipeId, existing,
         {
-            title: snapshot.title,
-            description: snapshot.description,
-            thumbnail: snapshot.thumbnail,
-            environment: snapshot.environment,
-            ingredients: snapshot.ingredients,
-            steps: snapshot.steps,
+            ...snapshot,
+            recipe_status: existing.recipe_status,
             commit_message
         },
         (recipe) => `以前の作り方に戻す: ${recipe.title}（${commitId.slice(0, 7)}）`
@@ -321,7 +296,7 @@ async function deleteCheckedRecipe(userId, recipeId) {
     return { ok: true, commit, data: { id: existing.recipe_id } };
 }
 
-async function getCheckedRecipeFamily(recipeId, viewerId = null) {
+async function getCheckedRecipeFamily(recipeId, viewerId) {
     const { environment, ingredients, steps, latest_commit, ...current } = await requireViewableRecipe(recipeId, viewerId);
 
     const rowsById = new Map([[current.recipe_id, current]]);
@@ -398,7 +373,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
 
     await requireViewableRecipe(source.parent_recipe_id, userId);
 
-    const input = pullRequestSchema.assert(payload ?? {});
+    const input = pullRequestSchema.assert(payload);
     const message = input.commit_message || `プルリクエスト作成: ${input.title}`;
     const { commit, pullRequest } = await recipeDb.createPullRequest(
         recipeId, source.parent_recipe_id, userId, input, message
@@ -407,7 +382,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
     return { ok: true, commit, data: toPullRequest(pullRequest, userId) };
 }
 
-async function listCheckedPullRequests(recipeId, viewerId = null) {
+async function listCheckedPullRequests(recipeId, viewerId) {
     await requireViewableRecipe(recipeId, viewerId);
     const rows = await recipeDb.listPullRequestsByTargetRecipeId(recipeId);
     return { ok: true, data: rows.map((row) => toPullRequest(row, viewerId)) };
@@ -418,7 +393,7 @@ async function listPullRequestsByCurrentUser(userId) {
     return { ok: true, data: rows.map((row) => toPullRequest(row, userId)) };
 }
 
-async function getCheckedPullRequest(prId, viewerId = null) {
+async function getCheckedPullRequest(prId, viewerId) {
     const pullRequest = await requirePullRequest(prId);
     const [target, source] = await Promise.all([
         recipeDb.getRecipeById(pullRequest.target_recipe_id),
@@ -450,7 +425,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
 }
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
-    const { commit_message, expected_digest } = mergeSchema.assert(payload ?? {});
+    const { commit_message, expected_digest } = mergeSchema.assert(payload);
 
     const pullRequest = await requirePullRequest(prId);
     const target = await requireAdministrableRecipe(pullRequest.target_recipe_id, userId, 'マージ');
@@ -470,7 +445,7 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
 }
 
 async function closeCheckedPullRequest(userId, prId, payload = {}) {
-    const { commit_message } = commitMessageSchema.assert(payload ?? {});
+    const { commit_message } = commitMessageSchema.assert(payload);
 
     const pullRequest = await requirePullRequest(prId);
     if (pullRequest.target_owner_id !== userId && pullRequest.user_id !== userId) {
