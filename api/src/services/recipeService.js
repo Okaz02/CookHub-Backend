@@ -60,8 +60,7 @@ function toCommit(row) {
         sha: row.commit_hash,
         message: row.message,
         author: {
-            username: row.committer,
-            email: row.email
+            username: row.committer
         },
         date: row.date
     };

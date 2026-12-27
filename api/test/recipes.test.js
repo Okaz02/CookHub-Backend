@@ -168,6 +168,12 @@ test('フォークは送らなかった材料を元レシピから引き継ぐ',
     assert.equal(state.created.at(-1).ingredients[0].name, '砂糖');
 });
 
+test('コミットの作者のメールアドレスは返さない', async () => {
+    const { body } = await app.call('GET', '/recipes/1');
+    assert.deepEqual(body.data.latest_commit.author, { username: 'tanaka' });
+    assert.equal(body.data.ingredients.length, 1);
+});
+
 test('500 では内部のエラー内容を返さない', async (t) => {
     t.mock.method(console, 'error', () => {});
     const res = await app.call('GET', '/recipes/abc');

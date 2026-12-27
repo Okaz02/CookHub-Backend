@@ -424,7 +424,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 {
   "sha": "vs1l2rrki3msk3vcbgn5pmcltab7kc7i",
   "message": "レシピ更新: 肉じゃが",
-  "author": { "username": "tanaka", "email": "tanaka@example.com" },
+  "author": { "username": "tanaka" },
   "date": "2026-09-17T10:41:58.000Z"
 }
 ```

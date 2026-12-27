@@ -27,7 +27,7 @@ const RECIPE_COMMIT_HASHES = `
     UNION SELECT to_commit FROM dolt_diff_recipe_ingredients WHERE to_recipe_id = ? OR from_recipe_id = ?
     UNION SELECT to_commit FROM dolt_diff_recipe_steps       WHERE to_recipe_id = ? OR from_recipe_id = ?`;
 
-const COMMIT_COLUMNS = 'l.commit_hash, l.message, l.committer, l.email, l.date';
+const COMMIT_COLUMNS = 'l.commit_hash, l.message, l.committer, l.date';
 
 const COMMIT_LIST_SELECT = `
     SELECT ${COMMIT_COLUMNS}
