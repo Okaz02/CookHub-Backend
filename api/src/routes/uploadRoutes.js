@@ -10,7 +10,7 @@ const uploadLimit = rateLimit({
     name: 'upload',
     windowMs: 60 * 60 * 1000,
     max: 100,
-    keys: (req) => [`user:${req.account.user_id}`]
+    key: (req) => `user:${req.account.user_id}`
 });
 
 router.post(

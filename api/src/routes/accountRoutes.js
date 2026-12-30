@@ -6,22 +6,17 @@ const { isWebClient, setSessionCookie, clearSessionCookie } = require('../utils/
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
-const loginLimit = rateLimit({
-    name: 'login',
+const loginNetworkLimit = rateLimit({ name: 'login', windowMs: FIFTEEN_MINUTES, max: 10, key: (req) => `ip:${req.ip}` });
+
+const loginAccountLimit = rateLimit({
+    name: 'login-account',
     windowMs: FIFTEEN_MINUTES,
-    max: 10,
-    keys: (req) => [
-        `ip:${req.ip}`,
-        typeof req.body?.username === 'string' ? `user:${req.body.username.trim()}` : null
-    ]
+    max: 100,
+    key: (req) => (typeof req.body?.username === 'string' ? `user:${req.body.username.trim()}` : null),
+    onlyFailures: true
 });
 
-const registerLimit = rateLimit({
-    name: 'register',
-    windowMs: FIFTEEN_MINUTES,
-    max: 5,
-    keys: (req) => [`ip:${req.ip}`]
-});
+const registerLimit = rateLimit({ name: 'register', windowMs: FIFTEEN_MINUTES, max: 5, key: (req) => `ip:${req.ip}` });
 
 function respondWithSession(req, res, status, { token, ...account }) {
     if (isWebClient(req)) {
@@ -38,7 +33,7 @@ router.post('/register', registerLimit, async (req, res) => {
     respondWithSession(req, res, 201, await registerAccount(req.body));
 });
 
-router.post('/login', loginLimit, async (req, res) => {
+router.post('/login', loginNetworkLimit, loginAccountLimit, async (req, res) => {
     respondWithSession(req, res, 200, await loginAccount(req.body));
 });
 
