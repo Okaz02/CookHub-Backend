@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { skip, startIntegrationApp } = require('./helpers');
@@ -149,5 +151,17 @@ test('非公開のレシピの情報', { skip }, async (t) => {
             assert.deepEqual([hidden.status, hidden.body], [missing.status, missing.body], `${method} ${path}`);
             assert.equal(hidden.status, 404);
         }
+    });
+
+    await t.test('器具の候補には、公開レシピで使われている名前と既定の名前だけを出す', async () => {
+        await app.save(tanaka, { title: '内緒', visibility: 'private', tools: ['秘伝の壺'] });
+        await app.save(tanaka, { title: '公開', tools: ['銅の鍋'] });
+        await app.call('POST', '/users/me/kitchens', { token: tanaka.token, body: { name: '自宅', tools: ['祖母の壺'] } });
+        const names = async (q) => (await get(`/recipes/setup-tags?q=${encodeURIComponent(q)}&limit=50`)).body.data.map((tag) => tag.name);
+        assert.deepEqual(await names('壺'), []);
+        assert.deepEqual(await names('銅の'), ['銅の鍋']);
+        const seed = fs.readFileSync(path.join(__dirname, '../../src/db/sql/04_init_setup_tags.sql'), 'utf8');
+        const defaults = [...seed.matchAll(/\('tool', '(.+?)'\)/g)].map((match) => match[1]);
+        assert.deepEqual((await names('')).toSorted(), ['銅の鍋', ...defaults].toSorted());
     });
 });

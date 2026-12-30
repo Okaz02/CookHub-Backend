@@ -4,6 +4,10 @@ function escapeLike(value) {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+const DEFAULT_TOOLS = [
+    'IH', 'ガス', '電子レンジ', 'オーブン', '火を使わない', 'フライパン', '鍋', '炊飯器', 'トースター', 'ミキサー', '蒸し器', '圧力鍋', 'ホットプレート'
+];
+
 // Adds any tool names not seen before.
 async function registerSetupTags({ tools = [] }) {
     if (tools.length === 0) {
@@ -21,9 +25,10 @@ async function listSetupTags(q, limit) {
          LEFT JOIN recipes r ON r.recipe_id = t.recipe_id AND r.visibility = 'public'
          WHERE s.kind = 'tool' AND s.name LIKE ?
          GROUP BY s.id, s.name
+         HAVING count > 0 OR s.name IN (?)
          ORDER BY count DESC, s.id
          LIMIT ?`,
-        [`%${escapeLike(q)}%`, limit]
+        [`%${escapeLike(q)}%`, DEFAULT_TOOLS, limit]
     );
     return rows.map((row) => ({ name: row.name, count: Number(row.count) }));
 }
