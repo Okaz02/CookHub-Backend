@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
 const { lockRecipes } = require('./transaction');
 const { MAX_LINES } = require('../schemas/recipeSchemas');
+const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { concurrencyGate } = require('../utils/concurrencyGate');
 const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
 
@@ -22,6 +23,15 @@ const TOOL_KIND = 'tool';
 
 function toTools(rows) {
     return { tools: [...new Set(rows.map((row) => row.name))] };
+}
+
+const IMAGE_COLUMNS = ['thumbnail', 'image_url'];
+
+function withoutExternalImages(row) {
+    return Object.fromEntries(Object.entries(row).map(([column, value]) => [
+        column,
+        IMAGE_COLUMNS.includes(column.replace(/^(?:from|to)_/, '')) ? uploadedImageOrNull(value) : value
+    ]));
 }
 
 const LINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -58,7 +68,7 @@ async function readContent(executor, recipeId, commitHash = null) {
         )
     ]);
 
-    return { ...info[0], ...toTools(tools), ingredients, steps };
+    return { ...withoutExternalImages(info[0]), ...toTools(tools), ingredients, steps: steps.map(withoutExternalImages) };
 }
 
 async function listToolsByRecipeIds(recipeIds) {
@@ -119,6 +129,30 @@ async function writeTools(connection, recipeId, values) {
     }
 }
 
+async function listExternalImages(executor, recipeId) {
+    const [[contents], [steps]] = await Promise.all([
+        executor.query('SELECT thumbnail FROM recipe_contents WHERE recipe_id = ? AND thumbnail IS NOT NULL', [recipeId]),
+        executor.query('SELECT line_id, image_url FROM recipe_steps WHERE recipe_id = ? AND image_url IS NOT NULL', [recipeId])
+    ]);
+    return {
+        thumbnail: contents.map((row) => row.thumbnail).find((url) => !uploadedImageOrNull(url)) ?? null,
+        steps: steps.filter((row) => !uploadedImageOrNull(row.image_url))
+    };
+}
+
+async function clearExternalImages(connection, recipeId) {
+    const { thumbnail, steps } = await listExternalImages(connection, recipeId);
+    if (thumbnail !== null) {
+        await connection.query('UPDATE recipe_contents SET thumbnail = NULL WHERE recipe_id = ?', [recipeId]);
+    }
+    if (steps.length > 0) {
+        await connection.query(
+            'UPDATE recipe_steps SET image_url = NULL WHERE recipe_id = ? AND line_id IN (?)',
+            [recipeId, steps.map((step) => step.line_id)]
+        );
+    }
+}
+
 async function createContent(connection, recipeId, content) {
     await connection.query(
         `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
@@ -137,6 +171,7 @@ async function updateContent(connection, recipeId, content) {
         );
     }
     await writeLists(connection, recipeId, content);
+    await clearExternalImages(connection, recipeId);
 }
 
 // Omitted list fields keep their current rows.
@@ -172,6 +207,7 @@ async function copyContent(connection, fromRecipeId, toRecipeId) {
             [toRecipeId, fromRecipeId]
         );
     }
+    await clearExternalImages(connection, toRecipeId);
 }
 
 async function deleteContent(connection, recipeId) {
@@ -214,7 +250,7 @@ async function readDiff(executor, recipeId, { source, sourceParams = [], where =
              WHERE (to_recipe_id = ? OR from_recipe_id = ?) AND ${where} ${spec.orderBy}`,
             [...sourceParams, recipeId, recipeId, ...whereParams]
         );
-        return [key, rows];
+        return [key, rows.map(withoutExternalImages)];
     }));
     return Object.fromEntries(entries);
 }
@@ -261,7 +297,7 @@ async function readLines(executor, { table, columns }, recipeId, commitHash) {
         `SELECT line_id, sort_order, ${columns.join(', ')} FROM ${table}${asOf(commitHash)} WHERE recipe_id = ?`,
         withAsOf(commitHash, [recipeId])
     );
-    return new Map(rows.map((row) => [row.line_id, row]));
+    return new Map(rows.map((row) => [row.line_id, withoutExternalImages(row)]));
 }
 
 function onTopOf(current, row, columns) {
@@ -464,6 +500,7 @@ async function mergeForkOnce({
             return { status: 'too-long' };
         }
 
+        await clearExternalImages(connection, parentRecipeId);
         await beforeCommit(connection);
         const commit = await commitAs(connection, message, mergerAuthor);
         await afterCommit(connection, commit, proposalCommit);
@@ -498,6 +535,7 @@ async function headCommit(executor = pool) {
 
 module.exports = {
     readContent,
+    listExternalImages,
     listToolsByRecipeIds,
     createContent,
     updateContent,

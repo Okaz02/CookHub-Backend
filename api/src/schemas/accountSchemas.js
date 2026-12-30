@@ -1,4 +1,5 @@
 const v = require('valibot');
+const { isUploadedImageUrl } = require('../utils/imageUrl');
 
 const EMOJI = /\p{RGI_Emoji}/gv;
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800[\p{Z}--[ \u3000]]]/v;
@@ -33,7 +34,7 @@ const profileUpdateSchema = v.object({
         v.pipe(
             v.nullable(v.string()),
             v.transform(blankToNull),
-            v.nullable(v.pipe(v.string(), v.maxLength(512), v.regex(/^https?:\/\//i, 'an http(s) URL')))
+            v.nullable(v.pipe(v.string(), v.maxLength(512), v.check(isUploadedImageUrl, 'the URL of an uploaded image')))
         )
     ),
     bio: v.optional(v.pipe(v.nullable(v.string()), v.transform(blankToNull), v.nullable(v.pipe(v.string(), v.maxLength(300)))))

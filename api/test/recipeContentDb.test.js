@@ -8,8 +8,8 @@ const { updateContent } = loadModule('db/recipeContentDb.js');
 
 async function runUpdate(content) {
     const queries = [];
-    await updateContent({ query: async (sql, params) => { queries.push([sql, params]); return [{}]; } }, 5, content);
-    return queries;
+    await updateContent({ query: async (sql, params) => { queries.push([sql, params]); return [[]]; } }, 5, content);
+    return queries.filter(([sql]) => !sql.startsWith('SELECT'));
 }
 
 test('更新では渡された列だけを書き込む', async () => {

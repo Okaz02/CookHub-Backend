@@ -29,6 +29,7 @@ const {
     ownerRecipesQuerySchema
 } = require('../schemas/recipeSchemas');
 const { getProfile, searchUsers } = require('./accountService');
+const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
@@ -353,7 +354,7 @@ async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, 
     const { commit_message, ...recipe } = v.parse(updateRecipeSchema, {
         title: existing.title,
         description: existing.description,
-        thumbnail: existing.thumbnail,
+        thumbnail: uploadedImageOrNull(existing.thumbnail),
         servings: existing.servings,
         ...payload
     });
@@ -366,6 +367,17 @@ async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, 
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
 }
 
+async function withoutStoredExternalImages(recipeId, payload) {
+    const stored = await recipeContentDb.listExternalImages(pool, recipeId);
+    const urls = new Set([stored.thumbnail, ...stored.steps.map((step) => step.image_url)]);
+    const keep = (url) => (urls.has(url) ? null : url);
+    return {
+        ...payload,
+        ...(payload.thumbnail != null && { thumbnail: keep(payload.thumbnail) }),
+        ...(Array.isArray(payload.steps) && { steps: payload.steps.map((step) => ({ ...step, image_url: keep(step.image_url) })) })
+    };
+}
+
 async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     const existing = await requireEditable(recipeId, userId, '編集');
     const input = payload ?? {};
@@ -376,7 +388,8 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
         && await recipeDb.descendsFromPrivateRecipeOfOthers(recipeId, userId)) {
         throw httpError(403, '元のレシピが非公開のあいだは公開にできません');
     }
-    return applyUpdate(userId, recipeId, existing, input, (recipe) => `レシピを更新: ${recipe.title}`);
+    const kept = await withoutStoredExternalImages(recipeId, input);
+    return applyUpdate(userId, recipeId, existing, kept, (recipe) => `レシピを更新: ${recipe.title}`);
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {

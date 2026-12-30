@@ -1,5 +1,6 @@
 const v = require('valibot');
 const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
+const { isUploadedImageUrl } = require('../utils/imageUrl');
 const { normalizeUnit } = require('../services/foodTable');
 
 const TEXT_COLUMN_BYTES = 65535;
@@ -34,11 +35,11 @@ const optionalText = (max) => {
     return v.optional(v.pipe(v.nullable(v.string()), v.transform(trimToNull), v.nullable(text)), null);
 };
 
-const optionalUrl = (max) => v.optional(
+const optionalImageUrl = () => v.optional(
     v.pipe(
         v.nullable(v.string()),
         v.transform(trimToNull),
-        v.nullable(v.pipe(v.string(), v.maxLength(max), v.regex(/^https?:\/\//i, 'an http(s) URL')))
+        v.nullable(v.pipe(v.string(), v.maxLength(512), v.check(isUploadedImageUrl, 'the URL of an uploaded image')))
     ),
     null
 );
@@ -80,7 +81,7 @@ const ingredientSchema = v.pipe(
 const stepSchema = v.object({
     id: lineId(),
     body: requiredText(),
-    image_url: optionalUrl(512)
+    image_url: optionalImageUrl()
 });
 
 const servings = () => v.optional(
@@ -97,7 +98,7 @@ const textList = (maxItems) => v.pipe(v.array(requiredText(100)), v.maxLength(ma
 const recipeFields = {
     title: requiredText(255),
     description: optionalText(),
-    thumbnail: optionalUrl(512),
+    thumbnail: optionalImageUrl(),
     servings: servings(),
     tools: v.optional(textList(30)),
     ingredients: v.optional(v.pipe(v.array(ingredientSchema), v.maxLength(MAX_LINES))),

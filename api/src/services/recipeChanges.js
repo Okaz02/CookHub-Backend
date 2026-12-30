@@ -95,7 +95,7 @@ function toChangeSections(changes) {
                 diff_type: diffRow.diff_type,
                 subject: subjectOf(section, diffRow),
                 fields: toChangedFields(diffRow)
-            }))
+            })).filter((row) => row.diff_type !== 'modified' || row.fields.length > 0)
         }))
         .filter(({ rows }) => rows.length > 0);
 }

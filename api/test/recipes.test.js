@@ -35,6 +35,7 @@ mockModule('db/setupTagDb.js', { registerSetupTags: async () => {} });
 mockModule('db/recipeContentDb.js', {
     listCommits: async () => [commitRow],
     readContent: async () => content,
+    listExternalImages: async () => ({ thumbnail: null, steps: [] }),
     listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { tools: [] }]))
 });
 mockModule('db/recipeDb.js', {
@@ -111,4 +112,9 @@ test('メンバーかどうかを permissions で返す', async (t) => {
     assert.deepEqual(await permissionsWith({ user_id: 99, collaborator_ids: [10] }), { admin: false, push: false, pull: true, member: true });
     assert.deepEqual(await permissionsWith({ user_id: 99 }), { admin: false, push: false, pull: true, member: false });
     assert.deepEqual(await permissionsWith({ user_id: 99 }, null), { admin: false, push: false, pull: true, member: false });
+});
+
+test('手順が配列でなければ 400 で断る', async () => {
+    const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', steps: 'a' } });
+    assert.equal(res.status, 400);
 });
