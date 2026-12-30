@@ -173,13 +173,13 @@ async function listRecipesSharedWith(userId) {
     return rows;
 }
 
-async function listRecipesByParentIds(parentIds) {
+async function listRecipesByParentIds(parentIds, limit) {
     if (parentIds.length === 0) {
         return [];
     }
     const [rows] = await pool.query(
-        `${RECIPE_SELECT} WHERE r.parent_recipe_id IN (?) ORDER BY r.created_at`,
-        [parentIds]
+        `${RECIPE_SELECT} WHERE r.parent_recipe_id IN (?) ORDER BY r.created_at LIMIT ?`,
+        [parentIds, limit]
     );
     return rows;
 }

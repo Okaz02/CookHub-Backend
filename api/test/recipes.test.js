@@ -28,7 +28,7 @@ const recipeRow = (overrides) => ({
 const commitRow = { commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'tanaka@example.com', date: '2026-01-01' };
 const content = { title: '肉じゃが', description: 'old', thumbnail: null, servings: 2, tools: [], ingredients: [], steps: [] };
 
-const state = { updates: [] };
+const state = { updates: [], forks: [], limits: [] };
 
 mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
 mockModule('db/setupTagDb.js', { registerSetupTags: async () => {} });
@@ -43,7 +43,10 @@ mockModule('db/recipeDb.js', {
     getRecipeDetail: async () => ({ ...recipeRow(), ...content, latest_commit: commitRow }),
     isRecipeStarred: async () => false,
     listPullRequestsByTarget: async () => [],
-    listRecipesByParentIds: async () => [],
+    listRecipesByParentIds: async (ids, limit) => {
+        state.limits.push(limit);
+        return ids.includes(1) ? state.forks.slice(0, limit) : [];
+    },
     updateRecipe: async (recipeId, userId, changes, message) => {
         state.updates.push({ changes, message });
         return { commit: 'h' };
@@ -85,4 +88,17 @@ test('認証と入力の間違いは決まった形の JSON で返す', async ()
     assert.deepEqual([badId.status, badId.body.error], [400, '送った内容に誤りがあります']);
     const missing = await app.call('GET', '/recipes/BBBBBBBBBBBB');
     assert.equal(missing.status, 404);
+});
+
+test('家系図は2000件で打ち切る', async () => {
+    const forks = Array.from({ length: 2500 }, (_, i) => recipeRow({ recipe_id: 100 + i, public_id: `fork${i}`, parent_recipe_id: 1 }));
+
+    state.forks = forks.slice(0, 1999);
+    const full = await app.call('GET', `/recipes/${RECIPE_ID}/family`);
+    assert.deepEqual([full.body.data.nodes.length, full.body.data.truncated], [2000, false]);
+
+    state.forks = forks;
+    const over = await app.call('GET', `/recipes/${RECIPE_ID}/family`);
+    assert.deepEqual([over.body.data.nodes.length, over.body.data.truncated], [2000, true]);
+    assert.ok(state.limits.every((limit) => limit === 2001));
 });

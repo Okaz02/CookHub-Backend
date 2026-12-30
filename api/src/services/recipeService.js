@@ -621,6 +621,9 @@ async function loadFamilyRows(current) {
     const rowsById = new Map([[current.recipe_id, current]]);
     let root = current;
     while (root.parent_recipe_id != null && !rowsById.has(root.parent_recipe_id)) {
+        if (rowsById.size >= MAX_FAMILY_NODES) {
+            return { rowsById, truncated: true };
+        }
         const parent = await recipeDb.getRecipeRow(root.parent_recipe_id);
         if (!parent) {
             break;
@@ -631,18 +634,18 @@ async function loadFamilyRows(current) {
 
     let frontier = [root.recipe_id];
     const expanded = new Set();
-    let truncated = false;
     while (frontier.length > 0) {
-        if (rowsById.size >= MAX_FAMILY_NODES) {
-            truncated = true;
-            break;
-        }
         frontier.forEach((id) => expanded.add(id));
-        const children = await recipeDb.listRecipesByParentIds(frontier);
-        children.forEach((child) => rowsById.set(child.recipe_id, child));
+        const children = await recipeDb.listRecipesByParentIds(frontier, MAX_FAMILY_NODES + 1);
+        for (const child of children) {
+            if (!rowsById.has(child.recipe_id) && rowsById.size >= MAX_FAMILY_NODES) {
+                return { rowsById, truncated: true };
+            }
+            rowsById.set(child.recipe_id, child);
+        }
         frontier = children.map((child) => child.recipe_id).filter((id) => !expanded.has(id));
     }
-    return { rowsById, truncated };
+    return { rowsById, truncated: false };
 }
 
 // Family members the viewer can see, each linked to its nearest visible ancestor.
