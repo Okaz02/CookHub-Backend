@@ -80,12 +80,12 @@ async function getRecipeIdByPublicId(publicId) {
 async function descendsFromPrivateRecipeOfOthers(recipeId, userId) {
     const [rows] = await pool.query(
         `WITH RECURSIVE ancestors AS (
-             SELECT p.recipe_id, p.parent_recipe_id, p.owner_id
-             FROM recipes r JOIN recipes p ON p.recipe_id = r.parent_recipe_id
+             SELECT p.recipe_id, COALESCE(p.parent_recipe_id, p.remaining_ancestor_id) AS next_ancestor_id, p.owner_id
+             FROM recipes r JOIN recipes p ON p.recipe_id = COALESCE(r.parent_recipe_id, r.remaining_ancestor_id)
              WHERE r.recipe_id = ? AND p.visibility = 'private'
              UNION ALL
-             SELECT p.recipe_id, p.parent_recipe_id, p.owner_id
-             FROM ancestors a JOIN recipes p ON p.recipe_id = a.parent_recipe_id
+             SELECT p.recipe_id, COALESCE(p.parent_recipe_id, p.remaining_ancestor_id), p.owner_id
+             FROM ancestors a JOIN recipes p ON p.recipe_id = a.next_ancestor_id
              WHERE p.visibility = 'private'
          )
          SELECT 1 FROM ancestors WHERE owner_id <> ? LIMIT 1`,
@@ -359,13 +359,18 @@ async function deleteRecipe(recipeId, actorId, message) {
             'DELETE FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?',
             [recipeId, recipeId]
         );
-        const [result] = await connection.query('DELETE FROM recipes WHERE recipe_id = ?', [recipeId]);
-        requireAffected(result);
-        await connection.query(
-            'UPDATE recipes SET parent_recipe_id = NULL, base_commit = NULL WHERE parent_recipe_id = ?',
+        const [rows] = await connection.query(
+            "SELECT IF(visibility = 'private', COALESCE(parent_recipe_id, remaining_ancestor_id), NULL) AS ancestor_id FROM recipes WHERE recipe_id = ?",
             [recipeId]
         );
+        const [result] = await connection.query('DELETE FROM recipes WHERE recipe_id = ?', [recipeId]);
+        requireAffected(result);
         const ancestorId = rows[0].ancestor_id;
+        await connection.query(
+            'UPDATE recipes SET parent_recipe_id = NULL, base_commit = NULL, remaining_ancestor_id = ? WHERE parent_recipe_id = ?',
+            [ancestorId, recipeId]
+        );
+        await connection.query('UPDATE recipes SET remaining_ancestor_id = ? WHERE remaining_ancestor_id = ?', [ancestorId, recipeId]);
     }, { lockedRecipeIds: [recipeId] });
     return { commit };
 }
@@ -440,15 +445,15 @@ const pullRequestSelect = (content) => `
     FROM recipe_pull_requests p
     JOIN accounts a ON a.user_id = p.user_id
     JOIN recipes s ON s.recipe_id = p.source_recipe_id
+    JOIN accounts sa ON sa.user_id = s.owner_id
     JOIN recipe_contents sc ON sc.recipe_id = p.source_recipe_id
     JOIN recipes t ON t.recipe_id = p.target_recipe_id
+    JOIN accounts ta ON ta.user_id = t.owner_id
     JOIN recipe_contents tc ON tc.recipe_id = p.target_recipe_id`;
 
 const PULL_REQUEST_SELECT = pullRequestSelect('p.content');
-    JOIN accounts sa ON sa.user_id = s.owner_id
 const PULL_REQUEST_LIST_SELECT = pullRequestSelect(`LEFT(p.content, ${EXCERPT_LENGTH})`);
 
-    JOIN accounts ta ON ta.user_id = t.owner_id
 async function getPullRequest(prId) {
     const [rows] = await pool.query(`${PULL_REQUEST_SELECT} WHERE p.id = ?`, [prId]);
     return rows[0] || null;

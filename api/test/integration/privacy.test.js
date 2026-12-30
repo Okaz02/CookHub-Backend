@@ -75,6 +75,41 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         assert.equal((await setVisibility(sato, fork.id, 'public', '公開')).status, 200);
     });
 
+    await t.test('途中のアレンジを消しても、元が非公開のあいだは公開にできない', async () => {
+        const shareWith = (owner, id, username) => app.call('POST', `/recipes/${id}/collaborators`, { token: owner.token, body: { username, role: 'viewer' } });
+        const remove = (user, id) => app.call('DELETE', `/recipes/${id}`, { token: user.token });
+        const publish = async (user, id) => (await setVisibility(user, id, 'public', '公開したい')).status;
+
+        const secret = await app.save(tanaka, { title: '秘伝', visibility: 'private' });
+        await shareWith(tanaka, secret.id, 'sato');
+        const first = await app.fork(sato, secret.id, {});
+        const second = await app.fork(sato, first.id, {});
+        const third = await app.fork(sato, second.id, {});
+        await shareWith(sato, third.id, 'suzuki');
+        const last = await app.fork(suzuki, third.id, {});
+
+        await remove(sato, second.id);
+        assert.deepEqual([await publish(sato, third.id), await publish(suzuki, last.id)], [403, 403]);
+        await remove(sato, first.id);
+        assert.equal(await publish(sato, third.id), 403);
+        await remove(sato, third.id);
+        assert.equal(await publish(suzuki, last.id), 403);
+        const shown = (await get(`/recipes/${last.id}`, suzuki)).body.data;
+        assert.deepEqual([shown.is_fork, shown.parent, shown.variant], [false, null, 'original']);
+
+        await setVisibility(tanaka, secret.id, 'public', '秘伝');
+        assert.equal(await publish(suzuki, last.id), 200);
+    });
+
+    await t.test('公開のアレンジを消しても、その先のアレンジの公開は妨げない', async () => {
+        const base = await app.save(tanaka, { title: '元' });
+        const middle = await app.fork(sato, base.id, { visibility: 'public' });
+        const last = await app.fork(suzuki, middle.id, {});
+        await setVisibility(tanaka, base.id, 'private', '元');
+        await app.call('DELETE', `/recipes/${middle.id}`, { token: sato.token });
+        assert.equal((await setVisibility(suzuki, last.id, 'public', '公開')).status, 200);
+    });
+
     await t.test('見られなくなったレシピの今の中身は、提案した人にも見せない', async () => {
         const target = await app.save(tanaka, { title: '改良前', description: '公開中の説明' });
         const fork = await app.fork(sato, target.id, { visibility: 'public' });
