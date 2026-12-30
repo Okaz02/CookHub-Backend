@@ -9,6 +9,7 @@ const numbers = require('./recipeNumbers');
 const { findFood, searchFoodNames, parseAmountText, formatAmountText } = require('./foodTable');
 const { toChangeSections } = require('./recipeChanges');
 const {
+    MAX_LINES,
     editableAmountsSchema,
     savedRecipeIdSchema,
     createRecipeSchema,
@@ -886,6 +887,9 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     }
     if (result.status === 'empty') {
         throw httpError(409, '取り込む変更がありません');
+    }
+    if (result.status === 'too-long') {
+        throw httpError(409, `取り込むと材料か手順が${MAX_LINES}行を超えます。レシピを短くしてから取り込んでください`);
     }
     if (result.status === 'conflict') {
         const error = httpError(409, '提案とあなたの変更が同じ箇所でぶつかっています。レシピを編集して調整してください');

@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
 const { lockRecipes } = require('./transaction');
+const { MAX_LINES } = require('../schemas/recipeSchemas');
 const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
 
 const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
@@ -87,21 +88,17 @@ async function writeLines(connection, recipeId, { table, columns }, rows) {
     const lines = assignLineIds(rows);
     const keepIds = lines.map((line) => line.id);
 
-    if (keepIds.length > 0) {
-        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id NOT IN (?)`, [recipeId, keepIds]);
-    } else {
+    if (keepIds.length === 0) {
         await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
+        return;
     }
-
-    const updates = ['sort_order', ...columns].map((column) => `${column} = VALUES(${column})`).join(', ');
-    for (const [index, line] of lines.entries()) {
-        await connection.query(
-            `INSERT INTO ${table} (recipe_id, line_id, sort_order, ${columns.join(', ')})
-             VALUES (?, ?, ?, ${columns.map(() => '?').join(', ')})
-             ON DUPLICATE KEY UPDATE ${updates}`,
-            [recipeId, line.id, index, ...columns.map((column) => line[column] ?? null)]
-        );
-    }
+    await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id NOT IN (?)`, [recipeId, keepIds]);
+    await connection.query(
+        `INSERT INTO ${table} (recipe_id, line_id, sort_order, ${columns.join(', ')})
+         VALUES ?
+         ON DUPLICATE KEY UPDATE ${['sort_order', ...columns].map((column) => `${column} = VALUES(${column})`).join(', ')}`,
+        [lines.map((line, index) => [recipeId, line.id, index, ...columns.map((column) => line[column] ?? null)])]
+    );
 }
 
 // Rows of any kind not in the list are removed, so leftover 'heat' rows go on the next save.
@@ -380,6 +377,16 @@ async function applyChanges(connection, recipeId, changes) {
     await applyLineChanges(connection, recipeId, LINE_TABLES.steps, changes.steps);
 }
 
+async function hasTooManyLines(connection, recipeId) {
+    for (const { table } of Object.values(LINE_TABLES)) {
+        const [rows] = await connection.query(`SELECT COUNT(*) AS line_count FROM ${table} WHERE recipe_id = ?`, [recipeId]);
+        if (Number(rows[0].line_count) > MAX_LINES) {
+            return true;
+        }
+    }
+    return false;
+}
+
 async function readConflicts(connection) {
     const [tables] = await connection.query('SELECT `table`, num_conflicts FROM dolt_conflicts');
     return tables.map((row) => ({ table: row.table, count: Number(row.num_conflicts) }));
@@ -392,7 +399,7 @@ async function readConflicts(connection) {
  * The merge is committed only if beforeCommit succeeds; otherwise it is discarded.
  * Both recipes stay locked meanwhile, and the fork must still be at expectedHead.
  *
- * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
+ * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'too-long'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
 async function mergeFork(merge) {
     return retryLostWrites(() => mergeForkOnce(merge));
@@ -442,6 +449,11 @@ async function mergeForkOnce({
             const conflicts = await readConflicts(connection);
             await connection.query('ROLLBACK');
             return { status: 'conflict', conflicts };
+        }
+
+        if (await hasTooManyLines(connection, parentRecipeId)) {
+            await connection.query('ROLLBACK');
+            return { status: 'too-long' };
         }
 
         await beforeCommit(connection);

@@ -3,6 +3,8 @@ const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
 const { normalizeUnit } = require('../services/foodTable');
 
 const TEXT_COLUMN_BYTES = 65535;
+const MAX_LINES = 200;
+const MAX_EDITED_LINES = 1000;
 
 // "少々" and "適量" are amounts in themselves.
 const WORD_UNITS = new Set(['少々', '適量', '適宜']);
@@ -98,15 +100,18 @@ const recipeFields = {
     thumbnail: optionalUrl(512),
     servings: servings(),
     tools: v.optional(textList(30)),
-    ingredients: v.optional(v.array(ingredientSchema)),
-    steps: v.optional(v.array(stepSchema)),
+    ingredients: v.optional(v.pipe(v.array(ingredientSchema), v.maxLength(MAX_LINES))),
+    steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES))),
     commit_message: optionalText(255)
 };
 
 const editableAmountsSchema = v.looseObject({
-    ingredients: v.optional(v.array(v.nullish(v.looseObject({
-        amount: v.nullish(v.union([v.number(), v.pipe(v.string(), v.maxLength(100))]))
-    }))))
+    ingredients: v.optional(v.pipe(
+        v.array(v.nullish(v.looseObject({
+            amount: v.nullish(v.union([v.number(), v.pipe(v.string(), v.maxLength(100))]))
+        }))),
+        v.maxLength(MAX_EDITED_LINES)
+    ))
 });
 
 const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
@@ -251,6 +256,7 @@ const collaboratorParamsSchema = v.object({
 });
 
 module.exports = {
+    MAX_LINES,
     editableAmountsSchema,
     savedRecipeIdSchema,
     createRecipeSchema,
