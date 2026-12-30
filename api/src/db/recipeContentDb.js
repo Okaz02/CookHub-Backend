@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
 const { lockRecipes } = require('./transaction');
 const { MAX_LINES } = require('../schemas/recipeSchemas');
+const { concurrencyGate } = require('../utils/concurrencyGate');
 const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
 
 const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
@@ -392,6 +393,8 @@ async function readConflicts(connection) {
     return tables.map((row) => ({ table: row.table, count: Number(row.num_conflicts) }));
 }
 
+const enterMerge = concurrencyGate({ total: 4, perKey: 1, waitingPerKey: 10 });
+
 /**
  * Merges a fork into its parent with DOLT_MERGE. The fork's changes since baseCommit are
  * replayed onto the parent's rows on a short-lived branch rooted at baseCommit, so Dolt
@@ -402,7 +405,12 @@ async function readConflicts(connection) {
  * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'too-long'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
 async function mergeFork(merge) {
-    return retryLostWrites(() => mergeForkOnce(merge));
+    const leave = await enterMerge(merge.mergerId);
+    try {
+        return await retryLostWrites(() => mergeForkOnce(merge));
+    } finally {
+        leave();
+    }
 }
 
 async function mergeForkOnce({
