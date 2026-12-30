@@ -1,4 +1,5 @@
 const path = require('path');
+const { spawn } = require('child_process');
 const { once } = require('events');
 
 process.env.DOTENV_CONFIG_QUIET = 'true';
@@ -36,4 +37,14 @@ async function startApp() {
     return { url: base, call, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
-module.exports = { mockModule, loadModule, startApp };
+async function startServerProcess() {
+    const server = spawn(process.execPath, ['server.js'], {
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }
+    });
+    const [line] = await once(server.stdout, 'data');
+    const port = Number(/port (\d+)/.exec(line)[1]);
+    return { process: server, port, exited: once(server, 'exit') };
+}
+
+module.exports = { mockModule, loadModule, startApp, startServerProcess };

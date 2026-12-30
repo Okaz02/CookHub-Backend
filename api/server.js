@@ -1,11 +1,20 @@
 const app = require('./src/app');
 const { deleteStaleMergeBranches } = require('./src/db/recipeContentDb');
 const { ensurePublicBucket } = require('./src/clients/objectStorage');
+const { pool } = require('./src/db/pool');
 
 const PORT = process.env.PORT ?? 3001;
 
-app.listen(PORT, process.env.HOST, () => {
-    console.log(`cookhub api listening on port ${PORT}`);
+const server = app.listen(PORT, process.env.HOST, (error) => {
+    if (error) {
+        throw error;
+    }
+    console.log(`cookhub api listening on port ${server.address().port}`);
+});
+
+process.once('SIGTERM', () => {
+    server.keepAliveTimeout = 1;
+    server.close(() => pool.end());
 });
 
 deleteStaleMergeBranches().catch((error) => {
