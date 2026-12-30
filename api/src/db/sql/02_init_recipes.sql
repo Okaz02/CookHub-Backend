@@ -3,7 +3,6 @@ USE cookhub;
 -- Unversioned registry. base_commit is the commit at which a fork last matched its parent;
 -- proposals replay the fork's changes since then onto the parent.
 -- public_id is the only recipe id the API exposes, so ids cannot be enumerated.
--- remaining_ancestor_id is set when a private parent is deleted, so the fork still follows the original's visibility.
 CREATE TABLE recipes (
     recipe_id             INT                         NOT NULL AUTO_INCREMENT,
     public_id             CHAR(12)                    NOT NULL,
