@@ -9,11 +9,17 @@ function collaboratorIdsColumn(recipeAlias, role = null) {
     return `(SELECT JSON_ARRAYAGG(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id${roleFilter})`;
 }
 
+const PARENT_COLUMNS = `
+           pr.public_id AS parent_public_id,
+           pr.owner_id AS parent_owner_id,
+           pr.visibility AS parent_visibility,
+           ${collaboratorIdsColumn('pr')} AS parent_collaborator_ids`;
+
 const RECIPE_SELECT = `
     SELECT r.recipe_id,
            r.public_id,
            r.parent_recipe_id,
-           (SELECT pr.public_id FROM recipes pr WHERE pr.recipe_id = r.parent_recipe_id) AS parent_public_id,
+           ${PARENT_COLUMNS},
            r.visibility,
            r.base_commit,
            r.created_at,
@@ -33,7 +39,8 @@ const RECIPE_SELECT = `
            ${collaboratorIdsColumn('r', 'editor')} AS editor_ids
     FROM recipes r
     JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
-    JOIN accounts a ON a.user_id = r.owner_id`;
+    JOIN accounts a ON a.user_id = r.owner_id
+    LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id`;
 
 const VISIBLE_TO = `(r.visibility = 'public' OR r.owner_id = ?
     OR EXISTS (SELECT 1 FROM recipe_collaborators vc WHERE vc.recipe_id = r.recipe_id AND vc.user_id = ?))`;
@@ -131,12 +138,14 @@ async function listFeed(userId, limit) {
     const [rows] = await pool.query(
         `SELECT e.id, r.public_id, e.kind, e.message, e.feed_note, e.commit_hash, e.created_at,
                 a.user_id, a.username, a.avatar_url,
-                rc.title, rc.thumbnail
+                rc.title, rc.thumbnail,
+                ${PARENT_COLUMNS}
          FROM recipe_events e
          JOIN account_follows f ON f.followee_id = e.actor_id AND f.follower_id = ?
          JOIN accounts a ON a.user_id = e.actor_id
          JOIN recipes r ON r.recipe_id = e.recipe_id
          JOIN recipe_contents rc ON rc.recipe_id = e.recipe_id
+         LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id
          WHERE r.visibility = 'public'
          ORDER BY e.id DESC
          LIMIT ?`,
