@@ -1,3 +1,4 @@
+const { setTimeout } = require('timers/promises');
 const mysql = require('mysql2/promise');
 
 const connectionConfig = {
@@ -17,11 +18,38 @@ const connectionConfig = {
     }
 };
 
-const pool = mysql.createPool(connectionConfig);
+const SERIALIZATION_FAILURE = 1213;
+const MAX_ATTEMPTS = 8;
+
+function lostWriteRace(error) {
+    return error.errno === SERIALIZATION_FAILURE || /resulted in a working set with constraint violations/.test(error.message);
+}
+
+async function retryLostWrites(work) {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await work();
+        } catch (error) {
+            if (!lostWriteRace(error) || attempt === MAX_ATTEMPTS) {
+                throw error;
+            }
+            await setTimeout(Math.random() * 20 * attempt);
+        }
+    }
+}
+
+const connectionPool = mysql.createPool(connectionConfig);
+
+const pool = {
+    query: (...args) => retryLostWrites(() => connectionPool.query(...args)),
+    execute: (...args) => retryLostWrites(() => connectionPool.execute(...args)),
+    getConnection: () => connectionPool.getConnection(),
+    end: () => connectionPool.end()
+};
 
 // Branch switching (USE db/branch) must not leak into pooled connections.
 function createDedicatedConnection() {
     return mysql.createConnection(connectionConfig);
 }
 
-module.exports = { pool, createDedicatedConnection, databaseName: connectionConfig.database };
+module.exports = { pool, retryLostWrites, createDedicatedConnection, databaseName: connectionConfig.database };

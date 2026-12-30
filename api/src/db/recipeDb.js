@@ -221,7 +221,11 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message, 
         );
         await content.createContent(connection, result.insertId, recipeContent);
         return result.insertId;
-    }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }));
+    }, {
+        afterCommit: (connection, id, created) => recordEvent(
+            connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }
+        )
+    });
     return { recipeId, commit };
 }
 
@@ -243,26 +247,38 @@ async function forkRecipe(ownerId, parentRecipeId, { title, visibility, servings
             await content.writeIngredients(connection, result.insertId, ingredients);
         }
         return result.insertId;
-    }, async (connection, forkId, forkCommit) => {
-        await connection.query(
-            'UPDATE recipes SET base_commit = ? WHERE recipe_id = ?',
-            [forkCommit ?? await content.headCommit(connection), forkId]
-        );
-        await recordEvent(connection, { recipeId: forkId, actorId: ownerId, kind: 'arrange', message, feedNote: message, commit: forkCommit });
+    }, {
+        afterCommit: async (connection, forkId, forkCommit) => {
+            await connection.query(
+                'UPDATE recipes SET base_commit = ? WHERE recipe_id = ?',
+                [forkCommit ?? await content.headCommit(connection), forkId]
+            );
+            await recordEvent(connection, { recipeId: forkId, actorId: ownerId, kind: 'arrange', message, feedNote: message, commit: forkCommit });
+        }
     });
     return { recipeId, commit };
 }
 
+function requireAffected(result) {
+    if (result.affectedRows === 0) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+}
+
 async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update', feedNote = null) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
-        await connection.query(
+        const [result] = await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
             [visibility ?? null, recipeId]
         );
+        requireAffected(result);
         await content.updateContent(connection, recipeId, recipeContent);
-    }, async (connection, result, updated) => {
-        if (updated) {
-            await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });
+    }, {
+        lockedRecipeIds: [recipeId],
+        afterCommit: async (connection, result, updated) => {
+            if (updated) {
+                await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });
+            }
         }
     });
     return { commit };
@@ -280,12 +296,13 @@ async function deleteRecipe(recipeId, actorId, message) {
             'DELETE FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?',
             [recipeId, recipeId]
         );
-        await connection.query('DELETE FROM recipes WHERE recipe_id = ?', [recipeId]);
+        const [result] = await connection.query('DELETE FROM recipes WHERE recipe_id = ?', [recipeId]);
+        requireAffected(result);
         await connection.query(
             'UPDATE recipes SET parent_recipe_id = NULL, base_commit = NULL WHERE parent_recipe_id = ?',
             [recipeId]
         );
-    });
+    }, { lockedRecipeIds: [recipeId] });
     return { commit };
 }
 
@@ -426,8 +443,11 @@ async function mergePullRequest(pullRequest, mergerId, message, feedNote) {
     });
 }
 
-async function closePullRequest(prId) {
-    return withTransaction((connection) => finishPullRequest(connection, prId, 'closed'));
+async function closePullRequest(pullRequest) {
+    return withTransaction(
+        (connection) => finishPullRequest(connection, pullRequest.id, 'closed'),
+        [pullRequest.target_recipe_id]
+    );
 }
 
 async function createIssue(recipeId, userId, { title, content: body }) {

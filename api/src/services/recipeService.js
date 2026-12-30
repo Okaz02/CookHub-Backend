@@ -162,6 +162,9 @@ async function requirePullRequest(prId) {
 
 async function getRecipeDetail(recipeId, viewerId = null) {
     const detail = await recipeDb.getRecipeDetail(recipeId);
+    if (!detail) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
     const visibleParent = canViewParent(detail, viewerId) ? await recipeDb.getRecipeRow(detail.parent_recipe_id) : null;
     const parentSetup = visibleParent
         ? (await recipeContentDb.listToolsByRecipeIds([visibleParent.recipe_id])).get(visibleParent.recipe_id)
@@ -892,7 +895,7 @@ async function closeCheckedPullRequest(userId, prId) {
     if (pullRequest.target_owner_id !== userId && pullRequest.user_id !== userId) {
         throw httpError(403, 'このプルリクエストを見送る権限がありません');
     }
-    if (!await recipeDb.closePullRequest(prId)) {
+    if (!await recipeDb.closePullRequest(pullRequest)) {
         throw httpError(409, 'このプルリクエストは既に対応済みです');
     }
     return { ok: true, data: toPullRequest(await recipeDb.getPullRequest(prId), userId) };
