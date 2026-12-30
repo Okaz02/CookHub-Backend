@@ -44,8 +44,8 @@ const recipeSelect = (description) => `
            a.avatar_url,
            (SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id) AS stars_count,
            (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS changes_count,
-           (SELECT COUNT(*) FROM recipes ch JOIN accounts ca ON ca.user_id = ch.owner_id
-            WHERE ch.parent_recipe_id = r.recipe_id AND ${isPublic('ch', 'ca')}) AS arrangements_count,
+           (SELECT COUNT(*) FROM recipes ch WHERE ch.parent_recipe_id = r.recipe_id AND ch.visibility = 'public'
+            AND (SELECT ca.is_active FROM accounts ca WHERE ca.user_id = ch.owner_id)) AS arrangements_count,
            (SELECT ev.message FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id ORDER BY ev.id DESC LIMIT 1) AS last_change,
            ${collaboratorIdsColumn('r')} AS collaborator_ids,
            ${collaboratorIdsColumn('r', 'editor')} AS editor_ids
