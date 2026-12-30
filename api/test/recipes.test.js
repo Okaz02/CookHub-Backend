@@ -102,3 +102,12 @@ test('家系図は2000件で打ち切る', async () => {
     assert.deepEqual([over.body.data.nodes.length, over.body.data.truncated], [2000, true]);
     assert.ok(state.limits.every((limit) => limit === 2001));
 });
+
+test('長すぎる分量は、読み取る前に断る', async () => {
+    const saves = state.updates.length;
+    const body = { id: RECIPE_ID, title: '肉じゃが', ingredients: [{ name: '塩', amount: `a${' '.repeat(150_000)}a` }] };
+    const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body });
+    assert.equal(res.status, 400);
+    assert.match(res.body.issues, /^ingredients\.0\.amount:/);
+    assert.equal(state.updates.length, saves);
+});

@@ -9,6 +9,7 @@ const numbers = require('./recipeNumbers');
 const { findFood, searchFoodNames, parseAmountText, formatAmountText } = require('./foodTable');
 const { toChangeSections } = require('./recipeChanges');
 const {
+    editableAmountsSchema,
     savedRecipeIdSchema,
     createRecipeSchema,
     updateRecipeSchema,
@@ -254,15 +255,14 @@ async function getCheckedEditableRecipe(recipeId, userId) {
     };
 }
 
-function fromEditable({ ingredients, steps, visibility, ...recipe }) {
+function fromEditable(editable) {
+    const { ingredients, steps, visibility, ...recipe } = v.parse(editableAmountsSchema, editable);
     return {
         ...recipe,
         visibility: visibility ?? undefined,
-        ingredients: Array.isArray(ingredients)
-            ? ingredients
-                .filter((ingredient) => String(ingredient?.name ?? '').trim())
-                .map(({ id, name, amount }) => ({ id, name, ...parseAmountText(amount) }))
-            : ingredients,
+        ingredients: ingredients
+            ?.filter((ingredient) => String(ingredient?.name ?? '').trim())
+            .map(({ id, name, amount }) => ({ id, name, ...parseAmountText(amount) })),
         steps: Array.isArray(steps) ? steps.filter((step) => String(step?.body ?? '').trim()) : steps
     };
 }

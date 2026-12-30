@@ -30,8 +30,8 @@ const isLeadingUnit = (unit) => unitByName.get(unit)?.prefix === true;
 
 const READABLE_FRACTIONS = [[1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4']];
 const QUANTITY = String.raw`\d+と\d+/\d+|\d+/\d+|\d+(?:\.\d+)?`;
-const UNIT_THEN_QUANTITY = new RegExp(String.raw`^(\D+?)\s*(${QUANTITY})$`);
-const QUANTITY_THEN_UNIT = new RegExp(String.raw`^(${QUANTITY})\s*((?![〜~～-])\D*)$`);
+const UNIT_THEN_QUANTITY = new RegExp(String.raw`^(\D*[^\d\s])\s*(${QUANTITY})$`);
+const QUANTITY_THEN_UNIT = new RegExp(String.raw`^(${QUANTITY})((?![〜~～-])\D*)$`);
 
 function parseQuantity(text) {
     const mixed = /^(\d+)と(\d+)\/(\d+)$/.exec(text);

@@ -103,6 +103,12 @@ const recipeFields = {
     commit_message: optionalText(255)
 };
 
+const editableAmountsSchema = v.looseObject({
+    ingredients: v.optional(v.array(v.nullish(v.looseObject({
+        amount: v.nullish(v.union([v.number(), v.pipe(v.string(), v.maxLength(100))]))
+    }))))
+});
+
 const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
 
 const createRecipeSchema = v.object({
@@ -245,6 +251,7 @@ const collaboratorParamsSchema = v.object({
 });
 
 module.exports = {
+    editableAmountsSchema,
     savedRecipeIdSchema,
     createRecipeSchema,
     updateRecipeSchema,
