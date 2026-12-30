@@ -100,8 +100,8 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 
 ```
 00_reset_tables.sql           既存テーブルを落とす
-01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / account_kitchens / rate_limit_hits
-02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_issues /
+01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / account_kitchens / rate_limit_hits / uploads
+02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_commits / recipe_issues /
                               recipe_pull_request_comments
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
 98_init_dolt_ignore.sql       履歴対象外のテーブルを dolt_ignore に登録する
@@ -135,7 +135,8 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `auth_tokens` | アクセストークンの SHA-256 ハッシュと有効期限 |
 | `account_follows` | フォロー関係（`follower_id` と `followee_id` の組） |
 | `account_kitchens` | ユーザーが登録した「マイキッチン」（名前・人数・器具）。検索の絞り込みに使う |
-| `rate_limit_hits` | 回数制限の記録 |
+| `rate_limit_hits` | 回数制限の記録（1回の操作が1行） |
+| `uploads` | アップロードした画像の記録（保存先のキー・送った人・大きさ）。1人あたりの合計の上限に使う |
 | `recipes` | レシピの登録簿（`owner_id` / `parent_recipe_id` / `visibility` / `base_commit`） |
 | `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
 | `recipe_stars` | いいね。`stars_count` はここから数える |
@@ -143,6 +144,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipe_issues` | レシピへの Issue |
 | `recipe_pull_request_comments` | 提案へのコメント |
 | `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `feed_note` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
+| `recipe_commits` | レシピごとのコミットの一覧（`recipe_id` / `commit_hash` / `author_id`）。変更履歴と作者の表示に使う |
 
 `recipes.base_commit` は、フォークが最後に元レシピと一致していたコミット（フォークした時点、
 または最後に提案が取り込まれた時点）。提案の差分はここを起点に計算する。
@@ -151,22 +153,26 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 #### 旧スキーマからの移行
 
 スキーマは以前の版と互換性が無い。既存のDBは `docker compose down -v`（または `dolt/data` の削除）で
-作り直し、初期化スクリプトから起動し直すこと。`api/src/db/migrations/` に残っているSQLは
-以前のスキーマ向けのもので、今のスキーマへの移行には使えない。
+作り直し、初期化スクリプトから起動し直すこと。`api/src/db/migrations/` の 01〜19 は
+以前のスキーマ向けのもので、今のスキーマへの移行には使えない。20 以降は、19 までのスキーマの DB を
+今のスキーマにするためのもので、API を止め、バックアップを取ってから番号順に1回ずつ流す。
 
 ### Dolt のバージョン管理
 
 レシピの中身を書き換える操作（作成・編集・復元・フォーク・削除）は、書き込みと同じ SQL
 トランザクションの中で `CALL DOLT_COMMIT('-A', '--skip-empty', ...)` を実行する。Dolt は
 そのセッションの変更だけをコミットするので、同時に来たリクエストの変更が別のリクエストの
-コミットに混ざることはない。コミットに失敗した場合は書き込みごとロールバックされ、`500` になる。
+コミットに混ざることはない。同じレシピへの編集・復元・削除・取り込み・見送りは、レシピごとのロック（`GET_LOCK`）で
+1つずつ順番に行う（10秒待っても空かなければ `409`）。ほかの書き込みとぶつかって Dolt に断られたときは、
+トランザクションごと最大8回までやり直す。
 
 作成・アレンジ・編集・復元・取り込みでは、同じトランザクションの中で `recipe_events` にも1行書く
 （`message` はコミットメッセージ、`commit_hash` はできたコミット、`feed_note` はフィードで
 イベントの下に出す一言。書かれたメッセージ、取り込んだ提案、アレンジ元のどれかで、自動のメッセージなら NULL）。中身が変わらずコミットができなかった
 編集・復元では書かない。削除ではそのレシピの行を消す。
 
-コミットの author は `<username> <<username>@users.cookhub.local>` で、メールアドレスは入れない。
+コミットの author は `user-<user_id> <user-<user_id>@users.cookhub.local>` で、ユーザー名とメールアドレスは入れない。
+画面に出す作者は `recipe_commits.author_id` のアカウントから引く。
 履歴は SQL から参照できる。
 
 ```sql
@@ -180,8 +186,10 @@ SELECT * FROM dolt_diff('HEAD~1', 'HEAD', 'recipe_ingredients');
 
 #### 提案の取り込み（マージ）
 
-1. `DOLT_DIFF(base_commit, 'HEAD', ...)` で、フォークが `base_commit` 以降に変えた行を Dolt に計算させる
-   （タイトルはフォーク自身の名前なので対象外）
+1. 両方のレシピをロックし、フォークの直近のコミットが `expected_head` と同じことを確かめる。
+   `DOLT_DIFF(base_commit, expected_head, ...)` で、フォークが `base_commit` 以降に変えた行を Dolt に計算させる
+   （タイトルはフォーク自身の名前なので対象外）。変更は `base_commit` の時点の元レシピの行に対するものに直す。
+   元レシピに無い行は、中身ごとの追加として扱う
 2. `base_commit` を根にした一時ブランチ `merge-pr-<ID>-<乱数>` を切り、その変更を元レシピの行に当てて
    提案者を author としてコミットする
 3. main で `DOLT_MERGE('--no-ff', '--no-commit')` を実行し、元レシピ側でその後に入った変更との3方向マージを Dolt に任せる。
@@ -191,7 +199,7 @@ SELECT * FROM dolt_diff('HEAD~1', 'HEAD', 'recipe_ingredients');
 
 一時ブランチは成否にかかわらず削除する。プロセスが途中で落ちて残った `merge-*` ブランチは、
 APIサーバーの起動時に削除する。取り込みが済むとフォークの `base_commit` はマージコミットに進み、
-次の提案にはそれ以降の変更だけが載る。
+次の提案にはそれ以降の変更だけが載る。取り込みは1人1件ずつ、全体で同時に4件まで行う（残りは順番を待つ）。
 
 ## セットアップ
 
@@ -220,8 +228,10 @@ DOLT_PASSWORD=xxxxx          # プロジェクト直下の .env の DOLT_PASSWOR
 DOLT_DATABASE=cookhub
 DOLT_AUTO_COMMIT=true        # レシピの中身を書き換えるたびにDoltコミットを作る
 PORT=3001                    # 任意 (デフォルト: 3001)
+HOST=127.0.0.1               # 任意。待ち受けるアドレス。未指定なら全アドレス。同じマシンのリバースプロキシだけから受けるなら 127.0.0.1（コンテナで動かすときは書かない）
 CORS_ORIGINS=https://cookhub.example.com   # Web版を使うなら必須。カンマ区切り。未指定なら全オリジン許可（Cookieは送られない）
-TRUST_PROXY=1                # 任意。リバースプロキシ配下なら段数を指定（回数制限が実際のIPで効くようにする）
+TRUST_PROXY=loopback         # リバースプロキシ配下なら必須。プロキシのアドレスか範囲（10.0.0.0/8 など）。無いと全員が1つのIPとして回数制限にかかる。
+                             # 段数（1 など）でも書けるが、API に直接つなげる場合は X-Forwarded-For を偽れるので、アドレスで書く
 TOKEN_TTL_DAYS=30            # 任意。トークンの有効期限（日）
 COOKIE_SECURE=true           # 任意。http で開発するときだけ false
 COOKIE_SAMESITE=lax          # 任意。strict / lax / none。Web版とAPIが別サイトなら none
@@ -236,6 +246,7 @@ S3_REGION=us-east-1          # 任意 (デフォルト: us-east-1)
 S3_PUBLIC_URL=https://img.example.com   # 任意。返すURLの先頭。デフォルトは <S3_ENDPOINT>/<S3_BUCKET>
 S3_CREATE_BUCKET=true        # 任意。起動時にバケットが無ければ作り、公開読み取りのポリシーを付ける
 UPLOAD_MAX_BYTES=5242880     # 任意。画像1枚の上限（バイト。デフォルト 5MB）
+UPLOAD_ACCOUNT_BYTES=2147483648   # 任意。1人が保存できる画像の合計（バイト。デフォルト 2GB）
 ```
 
 ```bash
@@ -276,9 +287,26 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 
 | エンドポイント | 制限 |
 | --- | --- |
-| `login` | 15分あたり、IPごと・ユーザー名ごとにそれぞれ10回 |
+| `login` | 15分あたり、IPごとに10回。ほかに、ユーザー名ごとに失敗100回 |
 | `register` | 15分あたり、IPごとに5回 |
 | `uploads/images` | 1時間あたり、ユーザーごとに100回 |
+| レシピの保存・フォーク・復元・削除・提案の取り込み | 1時間あたり、ユーザーごとに合わせて300回 |
+| 提案・コメント・Issue の作成、共同編集者の追加 | 1時間あたり、ユーザーごとに合わせて120回 |
+
+IPv6 は /64 を1つのIPとして数える。
+
+件数と大きさにも上限がある。
+
+| 対象 | 上限 |
+| --- | --- |
+| 1つのレシピの材料・手順 | それぞれ200行（取り込みで超えるときは `409`） |
+| 1人のレシピ | 1000件（超えると `409`） |
+| 1つのレシピの共同編集者 | 100人（超えると `409`） |
+| 1人のマイキッチン | 100件（超えると `409`） |
+| 1人の画像の合計 | `UPLOAD_ACCOUNT_BYTES`（超えると `409`） |
+| 同時に受け取る画像 | 1人4枚、全体で40枚。残りは順番を待ち、1人の待ちが40枚を超えると `429` |
+| 一覧で返す件数 | レシピ・フォローは1000件、提案は新しい100件、コメントは新しい200件 |
+| 一覧で返す長い文 | `description` と提案の `content` は先頭の200文字。全部は詳細で返す |
 
 制限の記録は `rate_limit_hits` テーブルに持つので、APIを複数台で動かしても合算して数える。
 キーは SHA-256 でハッシュ化して保存し、期限切れの行は窓の長さごとに削除する。
@@ -289,7 +317,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 
 | 種別 | 挙動 |
 | --- | --- |
-| 必須 | トークンが無い／無効なら `401` を返し、処理に入らない |
+| 必須 | トークンが無い／無効なら `401` を返し、処理に入らない（レシピや提案があるかどうかも調べない） |
 | 任意 | トークンがあれば閲覧者として扱う。無ければ未ログイン扱いで続行する（トークンを渡したのに無効な場合は `401`） |
 | 不要 | `register` / `login` のみ |
 
@@ -318,7 +346,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
 | GET | `/api/recipes/popular` | 任意 | なし | 人気（いいね順）の公開レシピ一覧 |
 | GET | `/api/recipes/active` | 任意 | なし | 最近よく手が入っている公開レシピ一覧 |
-| GET | `/api/recipes/search?q=&tools=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
+| GET | `/api/recipes/search?q=&tools=&tool=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/feed` | 必須 | なし | フォロー中のユーザーが公開レシピに加えた変更の一覧 |
 | GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ一覧 |
 | GET | `/api/recipes/shared` | 必須 | なし | 共同編集者として招待されているレシピ一覧 |
@@ -341,7 +369,7 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | GET | `/api/recipes/:id/pull-requests` | 任意 | なし | そのレシピに届いた提案の一覧 |
 | POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | 提案の作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | 提案の詳細と差分（`:id` = **提案のID**） |
-| POST | `/api/recipes/:id/pull-request/merge` | 必須 | 任意 `commit_message` `expected_head` | 提案の取り込み（`:id` = **提案のID**） |
+| POST | `/api/recipes/:id/pull-request/merge` | 必須 | 必須 `expected_head` 任意 `commit_message` | 提案の取り込み（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/close` | 必須 | なし | 提案を見送る（`:id` = **提案のID**） |
 | GET | `/api/recipes/:id/pull-request/comments` | 任意 | なし | 提案へのコメントと提案後の更新（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/comments` | 必須 | 必須 `body` | 提案にコメントする（`:id` = **提案のID**） |
@@ -363,7 +391,8 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 { "username": "string", "email": "string", "password": "string" }
 ```
 
-`username` は255文字までで `<` `>` と制御文字は使えない（Dolt コミットの author に入るため）。
+`username` は255文字までで、`<` `>`、制御文字、見えない文字は使えない（絵文字と全角スペースは使える）。
+`me` / `.` / `..` は URL とぶつかるので使えない。
 `email` はメールアドレスの形式で255文字まで、`password` は8文字以上72バイトまで
 （日本語は1文字3バイト。bcrypt が73バイト目以降を見ないため、黙って切り捨てずに弾く）。
 
@@ -393,10 +422,10 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 ### PATCH /api/users/me
 
 必要なもの: **トークン** ＋ **ボディ** `{ "avatar_url": "https://..." }`。
-`avatar_url` は `http(s)` のURL（512文字まで）か `null`。空文字は `null` として扱い、アイコンを外す。
+`avatar_url` は `POST /api/uploads/images` が返したURLか `null`。空文字は `null` として扱い、アイコンを外す。
 
 - `200`: `{ "ok": true, "data": <アカウント情報> }`
-- `400`: `avatar_url` が無い / URLでない
+- `400`: アップロードした画像のURLでない
 
 ### /api/users/me/kitchens
 
@@ -416,7 +445,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `POST 201` / `PUT 200`: `{ "ok": true, "data": <キッチン> }`
 - `DELETE 200`: `{ "ok": true, "data": { "id": 1 } }`
 - `404`: 自分のキッチンではない / 存在しない
-- `409`: 既に5つ登録している（POST）
+- `409`: 既に100件登録している（POST）
 
 ### GET /api/users
 
@@ -474,11 +503,12 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 必要なもの: **トークン** ＋ **画像のバイナリそのもの**をボディに入れる（multipart や JSON にはしない）。
 `Content-Type` は見ず、先頭のバイト列で JPEG / PNG / GIF / WebP かを判定する。
-`images/<user_id>/<UUID>.<拡張子>` として S3互換ストレージに保存し、公開URLを返す。
+`images/<年月>/<UUID>.<拡張子>` として S3互換ストレージに保存し、公開URLを返す。圧縮（`Content-Encoding`）は受け付けない。
 返ったURLをレシピの `thumbnail` / `steps[].image_url` やアイコンの `avatar_url` に使う。
 
-- `201`: `{ "ok": true, "data": { "url": "https://img.example.com/images/1/....png" } }`
+- `201`: `{ "ok": true, "data": { "url": "https://img.example.com/images/202612/....png" } }`
 - `400`: ボディが空
+- `409`: 1人が保存できる合計を超えた
 - `413`: `UPLOAD_MAX_BYTES` を超えた
 - `415`: 対応していない形式
 - `429`: 回数制限を超えた
@@ -494,7 +524,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
   "title": "肉じゃが",
   "description": "定番の肉じゃが",
   "visibility": "public",
-  "thumbnail": "https://example.com/a.png",
+  "thumbnail": "https://img.example.com/images/202612/3f2b8c1e-5a47-4d0e-9b66-0c1d2e3f4a5b.png",
   "servings": 2,
   "tools": ["IH", "鍋"],
   "ingredients": [{ "name": "じゃがいも", "amount": 3, "unit": "個" }],
@@ -509,7 +539,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 `ingredients[].unit` は単位の一覧（[選択肢が決まっている値](#選択肢が決まっている値)）の名前にそろえる（`ml` / `cc` は `mL` など）。
 一覧に無い単位（`1〜2個` など、50文字まで）も書いたまま保存し、換算と塩分・糖質の計算にだけ使わない。
 「少々」のように数量が無い材料は `unit` を `少々` / `適量` / `適宜` にするか、`amount` / `unit` を省略する。
-`thumbnail` / `steps[].image_url` は `http://` か `https://` で始まるURLのみ。
+`thumbnail` / `steps[].image_url` は `POST /api/uploads/images` が返したURLのみ。ほかのURLは `400` になる。
+以前に保存された外部のURLは詳細・編集・履歴では `null` として返し、そのレシピの編集・復元・フォーク・取り込みのときに消す。
 文字列の長さはDBの列に合わせて、`title` / 材料名が255文字、`commit_message` が255文字まで、
 `description` / `steps[].body` は65535バイトまで。同じ名前のレシピがあっても作成できる。
 
@@ -531,7 +562,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
   "servings": 2,
   "visibility": "public",
   "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null },
-  "permissions": { "admin": false, "push": false, "pull": true },
+  "permissions": { "admin": false, "push": false, "pull": true, "member": false },
   "is_fork": false,
   "parent_recipe_id": null,
   "stars_count": 0,
@@ -546,9 +577,12 @@ Dolt にはコミットしない（`dolt_ignore`）。
 計算した値は `is_fork`（`parent_recipe_id` があるか）、`stars_count`（`recipe_stars` の行数）、
 `changes_count`（`recipe_events` の行数）、`arrangements_count`（このレシピを直接フォークした公開レシピの数）、
 `last_change`（直近の `recipe_events` の `message`。無ければ `null`）。
+`description` は先頭の200文字。
 `permissions` は閲覧者から見た権限で、`admin`（オーナーか。削除・公開範囲の変更・メンバー管理ができる）、
-`push`（メンバー＝オーナーか共同編集者か。書き換えてよいか）、`pull`（公開レシピか、メンバー。
-中身を見てよいか）を持つ。
+`push`（オーナーか、編集できる共同編集者か。書き換えてよいか）、`pull`（公開レシピか、メンバー。
+中身を見てよいか）、`member`（オーナーか共同編集者か。見るだけの人も含む）を持つ。
+`parent_recipe_id` は、閲覧者が元レシピを見られなければ `null` になる。そのとき、アレンジしたときの
+コミットメッセージ（元レシピの名前とオーナーが入る）は、`last_change` や変更履歴、フィードで「アレンジを作成」に置き換える。
 
 | 一覧 | 対象と並び順 |
 | --- | --- |
@@ -564,6 +598,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 | --- | --- |
 | `q` | タイトル・説明・オーナーのユーザー名・材料名のどれかに含む（100文字まで） |
 | `tools` | カンマ区切りの器具名。`tools` がこの中に収まる＝これ以外の器具が要らない。**付けただけで有効**になり、`tools=` は器具が要らないレシピだけになる |
+| `tool` | 器具名を1つ。繰り返して書ける（`tool=鍋&tool=IH`）。名前にカンマが入っていても区切らない。`tools` と合わせて絞り込む |
 | `limit` | 1〜100、デフォルト50 |
 
 `tools` は1つ100文字まで、30個まで。
@@ -732,7 +767,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 一度に返すのは最大2000件で、超えた場合は `truncated` が `true` になる。
 閲覧者が見られないレシピ（他人の非公開）は `nodes` に入らない。`tree_parent_id` は
 見えている中で一番近い祖先の ID で、間の非公開レシピは飛ばしてつなぐ。
-`variant` の決め方は `GET /api/recipes/:id` と同じ（こちらは親が非公開でも比べる）。
+`variant` の決め方は `GET /api/recipes/:id` と同じ。レシピ詳細に付く `arrangements` などは、このうち近い500件までから選ぶ。
 
 ### POST /api/recipes/:id/star / DELETE /api/recipes/:id/star
 
@@ -758,8 +793,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `201`: `{ "ok": true, "data": { "user_id", "username", "avatar_url", "created_at" } }`
 - `400`: `username` が無い / オーナー本人を指定した
 - `403`: 自分のレシピではない
-- `404`: レシピ、またはそのユーザー名のアカウントが無い
-- `409`: 既に共同編集者になっている
+- `404`: レシピ、またはそのユーザー名のアカウントが無い（無効化されたアカウントを含む）
+- `409`: 既に共同編集者になっている / 既に100人いる
 
 ### DELETE /api/recipes/:id/collaborators/:userId
 
@@ -780,7 +815,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 元レシピの中身（タイトル・説明・サムネイル・人数・器具・材料・手順）を `line_id` ごと引き継いで作る。
 `title` を送らなければ元レシピと同じ名前になる。`visibility` のデフォルトは `private` で、
-元レシピが `private` なら常に `private` になる。元レシピは `parent_recipe_id` に、
+元レシピが `private` なら常に `private` になり、元をたどった先にほかの人の非公開レシピがあるあいだは公開に変えられない（`403`）。元レシピは `parent_recipe_id` に、
 複製した時点のコミットは `base_commit` に残る。コミットメッセージは `元のレシピ: 「<title>」（<owner>さん）`。
 
 `servings`（1〜99）を送ると**移植**になる。材料の量を `servings / 元の人数` 倍にして人数も書き換える
@@ -837,8 +872,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 }
 ```
 
-`source_title` / `target_title` は、閲覧者がそのレシピを見られない場合（他人の非公開で、
-取り込み先のオーナーや提案者でもない）は `null` になる。
+`source_title` / `source_recipe_id` / `target_title` は、閲覧者がそのレシピを見られない場合は `null` になる。
+提案中のあいだだけ、取り込み先のオーナーは非公開の提案元の `source_title` / `source_recipe_id` を見られる。
 `GET /api/recipes/:id/pull-requests` / `pull-requests/received` / `pull-request` では、`proposer` に
 `GET /api/users/:username` と同じ集計値の `stats` が付く（提案者の実績を見て判断できるように）。
 
@@ -881,28 +916,28 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 `:id` は**提案のID**。提案の形に加えて次のキーが入る。
 
-- `before`: 取り込み先の今の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）
+- `before`: 取り込み先の今の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）。
+  閲覧者が取り込み先を見られなければ `null`（`nutrition` も同じ）
 - `changes`: 提案元が `base_commit` 以降に変えた内容。形は `GET /api/recipes/:id/commits/:commitId` の
   `changes` と同じ（Dolt の差分の行）で、`info` からタイトルは除かれる。提案中でなければ `null`
 - `changes.ingredients` の各行には `from_grams` / `to_grams`（その行の重さ。分からなければ `null`）が付く。
   「大さじ1 → 15 g」が同じ量か、「150 g → 120 g」でどれだけ減ったかを比べるため
 - `nutrition`: `{ before, after, delta }`。取り込む前と後の[塩分と糖質](#塩分と糖質)と、その差 `{ salt, sugar }`
   （表示する丸めた値どうしの差）。後の値は `changes` を取り込み先の今の中身に当てて計算する。提案中でなければ `null`
-- `source_head`: 提案元の直近のコミット。取り込むときに `expected_head` として送り返す
+- `source_head`: `changes` を計算した提案元のコミット。取り込むときに `expected_head` として送り返す。提案中でなければ `null`
 - `permissions`: `merge`（取り込み先のオーナーで提案中）、`close`（取り込み先のオーナーか提案者で提案中）、
   `comment`（ログインしている）
 
 必要なもの: 取り込み先のオーナーか提案者のトークン。それ以外は両方のレシピが閲覧できるときだけ見られる。
 
-- `403`: 閲覧できない
-- `404`: 提案が無い
+- `404`: 提案が無い / 閲覧できない
 
 ### POST /api/recipes/:id/pull-request/merge
 
 `:id` は**提案のID**（レシピIDではない）。
 
-必要なもの: **取り込み先レシピのオーナーのトークンのみ**。ボディは**任意**で、
-読まれるのは `commit_message`（省略時は `提案を取り込み: <提案のtitle>（<提案者>さん）`）と `expected_head`。
+必要なもの: **取り込み先レシピのオーナーのトークン** ＋ **ボディ**。
+`expected_head` は必須で、`commit_message` は任意（省略時は `提案を取り込み: <提案のtitle>（<提案者>さん）`）。
 提案者が author になるコミットのメッセージは `提案: <提案のtitle>`。
 
 `expected_head` には `GET /api/recipes/:id/pull-request` の `source_head` を渡す。確認してから
@@ -914,11 +949,11 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: `{ "ok": true, "commit": "<マージコミット>", "data": <提案> }`。`status` が `"merged"`、
   `merged_at` と `merged_commit_hash` が埋まる
-- `400`: `:id` が数値でない
+- `400`: `:id` が数値でない / `expected_head` が無い
 - `401`: トークンが未指定または無効
 - `403`: 取り込み先のオーナーではない
-- `404`: 提案が無い
-- `409`: 既に取り込み済み・見送り済み / `expected_head` が今の提案元と違う / 取り込む変更が無い /
+- `404`: 提案が無い / 閲覧できない
+- `409`: 既に取り込み済み・見送り済み / `expected_head` が今の提案元と違う / 取り込む変更が無い / 200行を超える /
   衝突した。衝突のときはどのテーブルで何件ぶつかったかが `conflicts` に入り、何も変更されない
 
 ```json
@@ -937,7 +972,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: `{ "ok": true, "data": <提案> }`
 - `403`: 取り込み先のオーナーでも提案者でもない
-- `404`: 提案が無い
+- `404`: 提案が無い / 閲覧できない
 - `409`: 既に取り込み済み・見送り済み
 
 ### GET /api/recipes/:id/pull-request/comments
@@ -948,7 +983,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
   - `comments`: 古い順の `{ id, body, created_at, author }`
   - `updates`: 提案を送ったあとに提案元のアレンジに入ったコミット（古い順、`GET /api/recipes/:id/commits` と同じ形）。
     「ここを変えてくれたら取り込む」というコメントと、それに応えた変更を並べて見せるために返す
-- `403`: 閲覧できない
+- `404`: 提案が無い / 閲覧できない
 
 ### POST /api/recipes/:id/pull-request/comments
 
@@ -957,7 +992,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `201`: 作成されたコメント
 - `400`: `body` が空
 - `401`: トークンが未指定または無効
-- `403`: 閲覧できない
+- `404`: 提案が無い / 閲覧できない
 
 ### POST /api/recipes/:id/issue/create
 
