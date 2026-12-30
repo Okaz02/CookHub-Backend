@@ -61,6 +61,8 @@ app.use((error, req, res, next) => {
     const status = error.status || 500;
     if (status >= 500) {
         console.error(error);
+    }
+    if (status >= 500 && !error.isForPeople) {
         res.status(status).json({ error: 'サーバーでエラーが発生しました' });
         return;
     }

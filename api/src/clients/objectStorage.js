@@ -6,6 +6,7 @@ const {
     PutBucketPolicyCommand
 } = require('@aws-sdk/client-s3');
 const config = require('../config');
+const { httpError } = require('../utils/httpError');
 
 let client = null;
 
@@ -25,6 +26,10 @@ function storageClient() {
     return client;
 }
 
+function isQuotaExceeded(error) {
+    return error.name === 'InvalidRequest' && error.message.startsWith('Bucket quota exceeded');
+}
+
 async function putObject(key, body, contentType) {
     const s3 = storageClient();
     if (!s3) {
@@ -36,7 +41,11 @@ async function putObject(key, body, contentType) {
         Body: body,
         ContentType: contentType,
         CacheControl: 'public, max-age=31536000, immutable'
-    }));
+    })).catch((error) => {
+        throw isQuotaExceeded(error)
+            ? Object.assign(httpError(507, '画像の保存先がいっぱいで、今は保存できません'), { cause: error })
+            : error;
+    });
     return `${config.storage.publicUrl}/${key}`;
 }
 
