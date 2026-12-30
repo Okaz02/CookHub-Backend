@@ -1,13 +1,30 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const net = require('node:net');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
 const { startServerProcess } = require('./helpers');
 
-test('終了の合図を受けたら、受け付け中の要求に答えてから止まる', { timeout: 60_000 }, async (t) => {
-    const server = await startServerProcess();
-    t.after(() => server.process.kill('SIGKILL'));
+async function untilConnectionsAreRefused(address) {
+    for (;;) {
+        const connection = net.connect(address);
+        try {
+            await once(connection, 'connect');
+        } catch (error) {
+            assert.equal(error.code, 'ECONNREFUSED');
+            return;
+        }
+        connection.destroy();
+        await wait(50);
+    }
+}
+
+let server;
+test.before(async () => { server = await startServerProcess(); });
+test.after(() => server.process.kill('SIGKILL'));
+
+test('終了の合図を受けたら、受け付け中の要求に答えてから止まる', { timeout: 60_000 }, async () => {
     const address = { host: '127.0.0.1', port: server.port };
     const body = JSON.stringify({ username: '', password: '' });
     const request = http.request({
@@ -22,8 +39,7 @@ test('終了の合図を受けたら、受け付け中の要求に答えてか�
     request.write(body.slice(0, 5));
 
     server.process.kill('SIGTERM');
-    await wait(300);
-    await assert.rejects(once(http.get(address), 'response'), { code: 'ECONNREFUSED' });
+    await untilConnectionsAreRefused(address);
 
     request.end(body.slice(5));
     const [response] = await once(request, 'response');

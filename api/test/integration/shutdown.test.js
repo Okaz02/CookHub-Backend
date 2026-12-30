@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { startServerProcess } = require('../helpers');
 const { skip, startIntegrationApp } = require('./helpers');
 
-test('データベースにつないだあとでも、終了の合図で止まる', { skip, timeout: 60_000 }, async (t) => {
+test('データベースにつないだあとでも、終了の合図で止まる', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
     const server = await startServerProcess();
