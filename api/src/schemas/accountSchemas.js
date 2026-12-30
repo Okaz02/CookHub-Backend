@@ -12,7 +12,7 @@ const registerSchema = v.object({
     username: usernameSchema,
     email: v.pipe(v.string(), v.maxLength(255), v.email()),
     // bcrypt ignores bytes past 72.
-    password: v.pipe(v.string(), v.minLength(8), v.maxLength(72))
+    password: v.pipe(v.string(), v.minLength(8), v.maxBytes(72))
 });
 
 const loginSchema = v.object({

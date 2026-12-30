@@ -2,6 +2,8 @@ const v = require('valibot');
 const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
 const { normalizeUnit } = require('../services/foodTable');
 
+const TEXT_COLUMN_BYTES = 65535;
+
 // "少々" and "適量" are amounts in themselves.
 const WORD_UNITS = new Set(['少々', '適量', '適宜']);
 
@@ -21,12 +23,12 @@ const numeric = (...checks) => v.pipe(v.number('a number'), ...checks);
 
 // Limits mirror the column widths; Dolt silently truncates longer values.
 const requiredText = (max) => {
-    const checks = max === undefined ? [] : [v.maxLength(max)];
-    return v.pipe(v.string(), v.trim(), v.minLength(1), ...checks);
+    const limit = max === undefined ? v.maxBytes(TEXT_COLUMN_BYTES) : v.maxLength(max);
+    return v.pipe(v.string(), v.trim(), v.minLength(1), limit);
 };
 
 const optionalText = (max) => {
-    const text = max === undefined ? v.string() : v.pipe(v.string(), v.maxLength(max));
+    const text = v.pipe(v.string(), max === undefined ? v.maxBytes(TEXT_COLUMN_BYTES) : v.maxLength(max));
     return v.optional(v.pipe(v.nullable(v.string()), v.transform(trimToNull), v.nullable(text)), null);
 };
 
