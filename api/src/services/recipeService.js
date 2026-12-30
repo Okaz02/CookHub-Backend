@@ -34,6 +34,8 @@ const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const MAX_FAMILY_NODES = 2000;
 const MAX_FAMILY_NODES_IN_DETAIL = 500;
 const LIST_LIMIT = 100;
+const MAX_RECIPES_PER_ACCOUNT = 1000;
+const MAX_COLLABORATORS = 100;
 
 function isMember(ownerId, collaboratorIds, viewerId) {
     return viewerId != null && (ownerId === viewerId || (collaboratorIds ?? []).includes(viewerId));
@@ -289,8 +291,15 @@ async function saveRecipe(userId, payload = {}) {
     return updateCheckedRecipe(userId, recipeId, fromEditable(editable));
 }
 
+async function requireRoomForRecipe(ownerId) {
+    if (await recipeDb.countRecipesByOwner(ownerId) >= MAX_RECIPES_PER_ACCOUNT) {
+        throw httpError(409, `レシピは${MAX_RECIPES_PER_ACCOUNT}件まで登録できます`);
+    }
+}
+
 async function createRecipe(ownerId, payload) {
     const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
+    await requireRoomForRecipe(ownerId);
     const { recipeId, commit } = await recipeDb.createRecipe(
         ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`, commit_message || null
     );
@@ -306,6 +315,7 @@ function portNote(from, to, grams) {
 async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const parent = await requireViewable(recipeId, userId);
     const input = v.parse(forkSchema, payload ?? {});
+    await requireRoomForRecipe(userId);
     const visibility = parent.visibility === 'private' ? 'private' : input.visibility;
 
     let port = {};
@@ -571,6 +581,9 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     }
     if (account.user_id === recipe.user_id) {
         throw httpError(400, 'オーナーは共同編集者に追加できません');
+    }
+    if (await recipeDb.countCollaborators(recipeId) >= MAX_COLLABORATORS) {
+        throw httpError(409, `メンバーは${MAX_COLLABORATORS}人まで追加できます`);
     }
 
     try {

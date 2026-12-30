@@ -250,6 +250,11 @@ async function listRecipesByIds(recipeIds) {
     return recipeIds.map((id) => rowsById.get(id)).filter(Boolean);
 }
 
+async function countRecipesByOwner(ownerId) {
+    const [rows] = await pool.query('SELECT COUNT(*) AS recipe_count FROM recipes WHERE owner_id = ?', [ownerId]);
+    return Number(rows[0].recipe_count);
+}
+
 async function createRecipe(ownerId, { visibility, ...recipeContent }, message, feedNote) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
@@ -353,6 +358,11 @@ async function listCollaborators(recipeId) {
         [recipeId]
     );
     return rows;
+}
+
+async function countCollaborators(recipeId) {
+    const [rows] = await pool.query('SELECT COUNT(*) AS member_count FROM recipe_collaborators WHERE recipe_id = ?', [recipeId]);
+    return Number(rows[0].member_count);
 }
 
 async function addCollaborator(recipeId, userId, role) {
@@ -548,11 +558,13 @@ module.exports = {
     listRecipesSharedWith,
     listFamilyIds,
     listRecipesByIds,
+    countRecipesByOwner,
     createRecipe,
     forkRecipe,
     updateRecipe,
     deleteRecipe,
     listCollaborators,
+    countCollaborators,
     addCollaborator,
     setCollaboratorRole,
     removeCollaborator,
