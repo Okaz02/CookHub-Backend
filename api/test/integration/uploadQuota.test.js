@@ -1,15 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const sharp = require('sharp');
 const { mockModule } = require('../helpers');
 
-const stored = [];
+const stored = new Map();
 let storageIsDown = false;
 mockModule('clients/objectStorage.js', {
-    putObject: async (key) => {
+    putObject: async (key, body) => {
         if (storageIsDown) {
             throw Object.assign(new Error('down'), { status: 503 });
         }
-        stored.push(key);
+        stored.set(key, body.length);
         return `http://images.test/${key}`;
     }
 });
@@ -17,15 +18,16 @@ process.env.UPLOAD_ACCOUNT_BYTES = '1000';
 
 const { skip, startIntegrationApp } = require('./helpers');
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(392)]);
+const NOISE = Buffer.from(Array.from({ length: 300 }, (_, index) => (index * index * 31) % 251));
 
 test('画像の合計', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
     const [user, other] = [await app.register('user'), await app.register('other')];
+    const image = await sharp(NOISE, { raw: { width: 10, height: 10, channels: 3 } }).png().toBuffer();
     const upload = async (account) => {
         const response = await fetch(`${app.url}/uploads/images`, {
-            method: 'POST', headers: { Authorization: `Bearer ${account.token}` }, body: PNG
+            method: 'POST', headers: { Authorization: `Bearer ${account.token}` }, body: image
         });
         return { status: response.status, body: await response.json() };
     };
@@ -44,8 +46,8 @@ test('画像の合計', { skip }, async (t) => {
         assert.equal((await upload(user)).status, statuses.includes(201) ? 409 : 201);
         assert.equal((await upload(other)).status, 201);
         const [rows] = await app.admin.query('SELECT object_key, bytes FROM uploads WHERE user_id = ?', [user.user_id]);
-        assert.deepEqual(rows.map((row) => row.bytes), [400, 400]);
-        assert.ok(rows.every((row) => stored.includes(row.object_key)));
+        assert.equal(rows.length, 2);
+        assert.deepEqual(rows.map((row) => row.bytes), rows.map((row) => stored.get(row.object_key)));
     });
 
     await t.test('画像の URL に、送った人の番号を入れない', async () => {

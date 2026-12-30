@@ -3,9 +3,11 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const { setTimeout: wait } = require('node:timers/promises');
+const sharp = require('sharp');
 const { mockModule, startApp } = require('./helpers');
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100)]);
+let PNG;
+test.before(async () => { PNG = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer(); });
 const storing = { now: 0, most: 0, keys: [] };
 
 mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
@@ -18,7 +20,7 @@ mockModule('clients/objectStorage.js', {
         storing.now += 1;
         storing.most = Math.max(storing.most, storing.now);
         storing.keys.push(key);
-        await wait(200);
+        await wait(600);
         storing.now -= 1;
         return `http://images.test/${key}`;
     }
