@@ -1,13 +1,13 @@
 require('dotenv').config();
-// arktype 本体より先に読み込む。
-// フォーク・更新では DB 行に入力を重ねて検証するので、入力ではない列を落とす
-require('arktype/config').configure({ onUndeclaredKey: 'delete' });
 const express = require('express');
 const cors = require('cors');
+const v = require('valibot');
 
 const config = require('./config');
 const accountRoutes = require('./routes/accountRoutes');
 const recipeRoutes = require('./routes/recipeRoutes');
+const uploadRoutes = require('./routes/uploadRoutes');
+const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 if (config.trustProxy !== null) {
@@ -15,14 +15,28 @@ if (config.trustProxy !== null) {
 }
 app.disable('x-powered-by');
 app.use(cors(config.corsOrigins ? { origin: config.corsOrigins, credentials: true } : undefined));
+// Uploads read the raw body, so they must be routed before the JSON parser.
+app.use('/api/uploads', uploadRoutes);
 app.use(express.json({ limit: '200kb' }));
 
 app.use('/api/accounts', accountRoutes);
 app.use('/api/recipes', recipeRoutes);
+app.use('/api/users', userRoutes);
+
+// "ingredients.0.unit: a unit from the list", one line per problem, for whoever is debugging the request.
+function summarizeIssues(issues) {
+    return issues
+        .map((issue) => {
+            const path = v.getDotPath(issue);
+            return path ? `${path}: ${issue.message}` : issue.message;
+        })
+        .join('\n');
+}
 
 app.use((error, req, res, next) => {
-    if (error.arkErrors) {
-        res.status(400).json({ error: error.arkErrors.summary });
+    if (v.isValiError(error)) {
+        // error is shown to people as is, so it stays in Japanese; issues says what exactly was wrong.
+        res.status(400).json({ error: '送った内容に誤りがあります', issues: summarizeIssues(error.issues) });
         return;
     }
 
@@ -32,7 +46,7 @@ app.use((error, req, res, next) => {
         res.status(status).json({ error: 'サーバーでエラーが発生しました' });
         return;
     }
-    res.status(status).json({ error: error.message });
+    res.status(status).json({ error: error.message, ...(error.details ?? {}) });
 });
 
 module.exports = app;

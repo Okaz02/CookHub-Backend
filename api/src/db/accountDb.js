@@ -1,8 +1,7 @@
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 
-// アカウント情報のうち外部に返してよい列
-const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.is_active, a.created_at, a.updated_at';
+const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
 const TOKEN_TOUCH_INTERVAL_HOURS = 1;
 
@@ -25,6 +24,14 @@ async function getAccountById(userId) {
     const [rows] = await pool.execute(
         `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.user_id = ?`,
         [userId]
+    );
+    return rows[0] || null;
+}
+
+async function getAccountByUsername(username) {
+    const [rows] = await pool.execute(
+        `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.username = ?`,
+        [username]
     );
     return rows[0] || null;
 }
@@ -77,8 +84,139 @@ async function touchAccessToken(tokenHash) {
     );
 }
 
+const PROFILE_FIELDS = ['avatar_url', 'bio'];
+
+async function updateProfileFields(userId, fields) {
+    const entries = PROFILE_FIELDS.filter((key) => key in fields).map((key) => [key, fields[key]]);
+    if (entries.length > 0) {
+        await pool.query(
+            `UPDATE accounts SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE user_id = ?`,
+            [...entries.map(([, value]) => value), userId]
+        );
+    }
+    return getAccountById(userId);
+}
+
+async function getAccountStats(userId, viewerId = null) {
+    const [rows] = await pool.query(
+        `SELECT
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NULL) AS recipes_count,
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
+            (SELECT COUNT(*) FROM recipe_stars s JOIN recipes r ON r.recipe_id = s.recipe_id
+              WHERE r.owner_id = ? AND r.visibility = 'public') AS stars_received,
+            (SELECT COUNT(*) FROM account_follows WHERE followee_id = ?) AS followers_count,
+            (SELECT COUNT(*) FROM account_follows WHERE follower_id = ?) AS following_count,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'merged') AS proposals_merged,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'closed') AS proposals_closed,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'open') AS proposals_open,
+            EXISTS (SELECT 1 FROM account_follows WHERE follower_id = ? AND followee_id = ?) AS followed_by_viewer`,
+        [userId, userId, userId, userId, userId, userId, userId, userId, viewerId ?? 0, userId]
+    );
+    const row = rows[0];
+    return Object.fromEntries(Object.entries(row).map(([key, value]) => (
+        [key, key === 'followed_by_viewer' ? Boolean(Number(value)) : Number(value)]
+    )));
+}
+
+async function setFollow(followerId, followeeId, following) {
+    if (following) {
+        await pool.execute('INSERT IGNORE INTO account_follows (follower_id, followee_id) VALUES (?, ?)', [followerId, followeeId]);
+    } else {
+        await pool.execute('DELETE FROM account_follows WHERE follower_id = ? AND followee_id = ?', [followerId, followeeId]);
+    }
+}
+
+async function searchAccounts(query, limit) {
+    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url
+         FROM accounts a
+         WHERE a.is_active AND a.username LIKE ?
+         ORDER BY a.username = ? DESC, a.username
+         LIMIT ?`,
+        [pattern, query, limit]
+    );
+    return rows;
+}
+
+function toKitchen(row) {
+    const parse = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
+    return {
+        id: row.id,
+        name: row.name,
+        servings: row.servings,
+        tools: [...new Set(parse(row.tools))]
+    };
+}
+
+async function listKitchens(userId) {
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE user_id = ? ORDER BY id', [userId]);
+    return rows.map(toKitchen);
+}
+
+async function createKitchen(userId, { name, servings, tools }) {
+    const [result] = await pool.query(
+        'INSERT INTO account_kitchens (user_id, name, servings, tools) VALUES (?, ?, ?, ?)',
+        [userId, name, servings, JSON.stringify(tools)]
+    );
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE id = ?', [result.insertId]);
+    return toKitchen(rows[0]);
+}
+
+async function updateKitchen(userId, kitchenId, { name, servings, tools }) {
+    const [result] = await pool.query(
+        `UPDATE account_kitchens SET name = ?, servings = ?, tools = ?
+         WHERE id = ? AND user_id = ?`,
+        [name, servings, JSON.stringify(tools), kitchenId, userId]
+    );
+    if (result.affectedRows === 0) {
+        return null;
+    }
+    const [rows] = await pool.query('SELECT * FROM account_kitchens WHERE id = ?', [kitchenId]);
+    return toKitchen(rows[0]);
+}
+
+async function deleteKitchen(userId, kitchenId) {
+    const [result] = await pool.query('DELETE FROM account_kitchens WHERE id = ? AND user_id = ?', [kitchenId, userId]);
+    return result.affectedRows > 0;
+}
+
+async function listFollowing(userId) {
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url, a.bio
+         FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
+         WHERE f.follower_id = ? AND a.is_active
+         ORDER BY f.created_at DESC`,
+        [userId]
+    );
+    return rows;
+}
+
+async function listFollowers(userId) {
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.username, a.avatar_url, a.bio
+         FROM account_follows f JOIN accounts a ON a.user_id = f.follower_id
+         WHERE f.followee_id = ? AND a.is_active
+         ORDER BY f.created_at DESC`,
+        [userId]
+    );
+    return rows;
+}
+
 module.exports = {
     createAccount,
+    getAccountById,
+    updateProfileFields,
+    getAccountStats,
+    setFollow,
+    listFollowing,
+    listFollowers,
+    listKitchens,
+    createKitchen,
+    updateKitchen,
+    deleteKitchen,
+    searchAccounts,
+    getAccountByUsername,
     getAccountCredentialsByUsername,
     insertAccessToken,
     deleteAccessToken,

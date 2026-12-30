@@ -1,3 +1,4 @@
+const v = require('valibot');
 const { getAccountBySession } = require('../services/accountService');
 const { accessTokenSchema } = require('../schemas/accountSchemas');
 const { httpError } = require('../utils/httpError');
@@ -14,7 +15,7 @@ function extractCredential(req) {
 }
 
 async function authenticate(req, { token, viaCookie }) {
-    if (!accessTokenSchema.allows(token)) {
+    if (!v.is(accessTokenSchema, token)) {
         throw httpError(401, 'トークンが無効です');
     }
     if (viaCookie && !isWebClient(req)) {

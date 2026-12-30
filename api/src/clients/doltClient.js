@@ -1,30 +1,37 @@
-const { pool } = require('../db/pool');
+const DEFAULT_AUTHOR = 'cookhub-api <api@cookhub.local>';
 
-async function commitDolt(message, userId) {
-    if (process.env.DOLT_AUTO_COMMIT === 'false') {
-        return null;
-    }
-
-    const [[account]] = await pool.query('SELECT username, email FROM accounts WHERE user_id = ?', [userId]);
-
-    try {
-        const [rows] = await pool.query('CALL DOLT_COMMIT(?, ?, ?, ?, ?, ?)', [
-            '-A',
-            '--skip-empty',
-            '--author',
-            `${account.username} <${account.email}>`,
-            '-m',
-            message
-        ]);
-        // CALL は結果セットの配列で返ることがある
-        const row = Array.isArray(rows[0]) ? rows[0][0] : rows[0];
-        return row ? row.hash : null;
-    } catch (error) {
-        console.error(`Dolt コミットに失敗しました (${message}):`, error.message);
-        return null;
-    }
+function isAutoCommitEnabled() {
+    return process.env.DOLT_AUTO_COMMIT !== 'false';
 }
 
-module.exports = {
-    commitDolt
-};
+function firstRow(result) {
+    return Array.isArray(result[0]) ? result[0][0] : result[0];
+}
+
+// Emails are not exposed through the commit history API, so authors get a placeholder address.
+async function commitAuthor(connection, userId) {
+    if (userId == null) {
+        return process.env.DOLT_COMMIT_AUTHOR ?? DEFAULT_AUTHOR;
+    }
+    const [rows] = await connection.query('SELECT username FROM accounts WHERE user_id = ?', [Number(userId)]);
+    return rows[0] ? `${rows[0].username} <${rows[0].username}@users.cookhub.local>` : DEFAULT_AUTHOR;
+}
+
+async function commitAs(connection, message, author) {
+    if (!isAutoCommitEnabled()) {
+        return null;
+    }
+    const [result] = await connection.query(
+        "CALL DOLT_COMMIT('-A', '--skip-empty', '--author', ?, '-m', ?)",
+        [author, message]
+    );
+    return firstRow(result)?.hash || null;
+}
+
+// Must run inside the caller's transaction: Dolt then records only this session's changes,
+// so concurrent requests never end up in each other's commits.
+async function commitInTransaction(connection, message, userId) {
+    return commitAs(connection, message, await commitAuthor(connection, userId));
+}
+
+module.exports = { commitAuthor, commitAs, commitInTransaction, firstRow, isAutoCommitEnabled };

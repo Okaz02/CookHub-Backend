@@ -1,6 +1,8 @@
+const v = require('valibot');
+
 function validateParams(schema) {
     return (req, res, next) => {
-        req.params = schema.assert(req.params);
+        req.params = v.parse(schema, req.params);
         next();
     };
 }

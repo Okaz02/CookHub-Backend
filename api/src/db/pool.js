@@ -1,6 +1,6 @@
 const mysql = require('mysql2/promise');
 
-const pool = mysql.createPool({
+const connectionConfig = {
     host: process.env.DOLT_HOST,
     port: process.env.DOLT_PORT,
     user: process.env.DOLT_USER,
@@ -15,6 +15,13 @@ const pool = mysql.createPool({
         }
         return next();
     }
-});
+};
 
-module.exports = { pool };
+const pool = mysql.createPool(connectionConfig);
+
+// Branch switching (USE db/branch) must not leak into pooled connections.
+function createDedicatedConnection() {
+    return mysql.createConnection(connectionConfig);
+}
+
+module.exports = { pool, createDedicatedConnection, databaseName: connectionConfig.database };

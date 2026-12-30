@@ -1,3 +1,4 @@
+const v = require('valibot');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const {
@@ -7,10 +8,22 @@ const {
     deleteAccessToken,
     deleteExpiredAccessTokens,
     getAccountByTokenHash,
-    touchAccessToken
+    touchAccessToken,
+    getAccountByUsername,
+    updateProfileFields,
+    getAccountStats,
+    setFollow,
+    listFollowing,
+    listFollowers,
+    searchAccounts,
+    listKitchens,
+    createKitchen,
+    updateKitchen,
+    deleteKitchen
 } = require('../db/accountDb');
-const { commitDolt } = require('../clients/doltClient');
-const { registerSchema, loginSchema } = require('../schemas/accountSchemas');
+const setupTagDb = require('../db/setupTagDb');
+const { registerSchema, loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
+const { userSearchSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const config = require('../config');
 
@@ -33,7 +46,7 @@ async function issueAccessToken(account) {
 }
 
 async function registerAccount(payload) {
-    const { username, email, password } = registerSchema.assert(payload);
+    const { username, email, password } = v.parse(registerSchema, payload);
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
@@ -42,19 +55,17 @@ async function registerAccount(payload) {
         account = await createAccount(username, email, passwordHash);
     } catch (error) {
         if (isDuplicateEntry(error)) {
-            throw httpError(409, 'username または email は既に使われています');
+            throw httpError(409, 'そのユーザー名またはメールアドレスは既に使われています');
         }
         throw error;
     }
 
     const token = await issueAccessToken(account);
-    await commitDolt(`アカウント作成: ${account.username}`, account.user_id);
-
     return { ...account, token };
 }
 
 async function loginAccount(payload) {
-    const { username, password } = loginSchema.assert(payload);
+    const { username, password } = v.parse(loginSchema, payload);
 
     const credentials = await getAccountCredentialsByUsername(username);
     const passwordMatched = await bcrypt.compare(password, credentials?.password_hash ?? DUMMY_PASSWORD_HASH);
@@ -86,7 +97,91 @@ async function logoutAccount(token) {
     return { ok: true };
 }
 
+async function requireAccount(username) {
+    const account = await getAccountByUsername(username);
+    if (!account || !account.is_active) {
+        throw httpError(404, 'ユーザーが見つかりません');
+    }
+    return account;
+}
+
+async function getProfile(username, viewerId = null) {
+    const account = await requireAccount(username);
+    const stats = await getAccountStats(account.user_id, viewerId);
+    return {
+        ok: true,
+        data: {
+            user_id: account.user_id,
+            username: account.username,
+            avatar_url: account.avatar_url,
+            bio: account.bio,
+            ...stats
+        }
+    };
+}
+
+async function updateProfile(userId, payload) {
+    return { ok: true, data: await updateProfileFields(userId, v.parse(profileUpdateSchema, payload ?? {})) };
+}
+
+async function listConnections(username, direction) {
+    const account = await requireAccount(username);
+    const rows = direction === 'followers' ? await listFollowers(account.user_id) : await listFollowing(account.user_id);
+    return { ok: true, data: rows };
+}
+
+async function followAccount(userId, username, following) {
+    const account = await requireAccount(username);
+    if (account.user_id === userId) {
+        throw httpError(400, '自分自身はフォローできません');
+    }
+    await setFollow(userId, account.user_id, following);
+    return { ok: true, data: { following } };
+}
+
+async function listMyKitchens(userId) {
+    return { ok: true, data: await listKitchens(userId) };
+}
+
+async function addKitchen(userId, payload) {
+    const kitchen = v.parse(kitchenSchema, payload ?? {});
+    const created = await createKitchen(userId, kitchen);
+    await setupTagDb.registerSetupTags(kitchen);
+    return { ok: true, data: created };
+}
+
+async function editKitchen(userId, kitchenId, payload) {
+    const kitchen = v.parse(kitchenSchema, payload ?? {});
+    const updated = await updateKitchen(userId, kitchenId, kitchen);
+    if (!updated) {
+        throw httpError(404, 'キッチンが見つかりません');
+    }
+    await setupTagDb.registerSetupTags(kitchen);
+    return { ok: true, data: updated };
+}
+
+async function removeKitchen(userId, kitchenId) {
+    if (!await deleteKitchen(userId, kitchenId)) {
+        throw httpError(404, 'キッチンが見つかりません');
+    }
+    return { ok: true, data: { id: kitchenId } };
+}
+
+async function searchUsers(query) {
+    const { q, limit } = v.parse(userSearchSchema, query ?? {});
+    return { ok: true, data: await searchAccounts(q, limit) };
+}
+
 module.exports = {
+    listMyKitchens,
+    addKitchen,
+    editKitchen,
+    removeKitchen,
+    searchUsers,
+    getProfile,
+    listConnections,
+    updateProfile,
+    followAccount,
     registerAccount,
     loginAccount,
     getAccountBySession,

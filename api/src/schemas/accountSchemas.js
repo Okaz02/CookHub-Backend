@@ -1,32 +1,60 @@
-const { type } = require('arktype');
+const v = require('valibot');
 
-// bcrypt はこれより後ろを見ない
-const BCRYPT_MAX_BYTES = 72;
-
-const usernameSchema = type('string.trim').to(
-    type('1 <= string <= 255').and(/^[^<>\u0000-\u001f\u007f]+$/)
+const usernameSchema = v.pipe(
+    v.string(),
+    v.trim(),
+    v.minLength(1),
+    v.maxLength(255),
+    v.regex(/^[^<>\u0000-\u001f\u007f]+$/, 'no "<", ">" or control characters')
 );
 
-const registerSchema = type({
+const registerSchema = v.object({
     username: usernameSchema,
-    email: type('string.email <= 255'),
-    password: type('string >= 8').narrow((value, ctx) => {
-        const bytes = Buffer.byteLength(value);
-        return bytes <= BCRYPT_MAX_BYTES
-            || ctx.reject({ expected: `at most ${BCRYPT_MAX_BYTES} bytes`, actual: `${bytes} bytes` });
-    })
+    email: v.pipe(v.string(), v.maxLength(255), v.email()),
+    // bcrypt ignores bytes past 72.
+    password: v.pipe(v.string(), v.minLength(8), v.maxLength(72))
 });
 
-const loginSchema = type({
-    username: type('string.trim').to('1 <= string <= 255'),
-    // バイト数で見ると、上限を直す前に登録した人がログインできなくなる
-    password: type('1 <= string <= 72')
+const loginSchema = v.object({
+    username: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(255)),
+    password: v.pipe(v.string(), v.minLength(1), v.maxLength(72))
 });
 
-const accessTokenSchema = type(/^[0-9a-f]{40}$/);
+const blankToNull = (value) => (typeof value === 'string' && value.trim() === '' ? null : value?.trim() ?? null);
+
+const profileUpdateSchema = v.object({
+    avatar_url: v.optional(
+        v.pipe(
+            v.nullable(v.string()),
+            v.transform(blankToNull),
+            v.nullable(v.pipe(v.string(), v.maxLength(512), v.regex(/^https?:\/\//i, 'an http(s) URL')))
+        )
+    ),
+    bio: v.optional(v.pipe(v.nullable(v.string()), v.transform(blankToNull), v.nullable(v.pipe(v.string(), v.maxLength(300)))))
+});
+
+const setupList = (maxItems) => v.optional(
+    v.pipe(v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100))), v.maxLength(maxItems)),
+    () => []
+);
+
+const kitchenSchema = v.object({
+    name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(50)),
+    servings: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(99))), null),
+    tools: setupList(30)
+});
+
+const kitchenParamsSchema = v.object({
+    kitchenId: v.pipe(v.string(), v.regex(/^\d+$/, 'an id'), v.transform(Number), v.integer(), v.minValue(1))
+});
+
+const accessTokenSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/));
 
 module.exports = {
     registerSchema,
     loginSchema,
+    profileUpdateSchema,
+    kitchenSchema,
+    kitchenParamsSchema,
     accessTokenSchema
 };

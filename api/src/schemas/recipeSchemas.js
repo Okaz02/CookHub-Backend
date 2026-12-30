@@ -1,150 +1,267 @@
-const { type } = require('arktype');
+const v = require('valibot');
+const { PUBLIC_ID_PATTERN } = require('../utils/publicId');
+const { normalizeUnit } = require('../services/foodTable');
 
-// Number('') は 0 になるので、数値に読み替えるより先に通す
+// "少々" and "適量" are amounts in themselves.
+const WORD_UNITS = new Set(['少々', '適量', '適宜']);
+
+// Number('') is 0, so blank strings must become null before numeric parsing.
 const trimToNull = (value) => {
     if (typeof value !== 'string') {
         return value;
     }
-
     const trimmed = value.trim();
     return trimmed === '' ? null : trimmed;
 };
 
-// max は DB の列幅に合わせる（超えると Dolt が黙って切り捨てる）
+const toNumber = (value) => (typeof value === 'string' ? Number(value) : value);
+
+// NaN from a non-numeric string fails v.number().
+const numeric = (...checks) => v.pipe(v.number('a number'), ...checks);
+
+// Limits mirror the column widths; Dolt silently truncates longer values.
 const requiredText = (max) => {
-    return type('string.trim').to(`1 <= string <= ${max}`);
+    const checks = max === undefined ? [] : [v.maxLength(max)];
+    return v.pipe(v.string(), v.trim(), v.minLength(1), ...checks);
 };
 
 const optionalText = (max) => {
-    return type('string | null').pipe(trimToNull).to(`string <= ${max} | null`).default(null);
+    const text = max === undefined ? v.string() : v.pipe(v.string(), v.maxLength(max));
+    return v.optional(v.pipe(v.nullable(v.string()), v.transform(trimToNull), v.nullable(text)), null);
 };
 
-// TEXT 列の幅は文字数ではなくバイト数で決まる
-const TEXT_COLUMN_BYTES = 65535;
+const optionalUrl = (max) => v.optional(
+    v.pipe(
+        v.nullable(v.string()),
+        v.transform(trimToNull),
+        v.nullable(v.pipe(v.string(), v.maxLength(max), v.regex(/^https?:\/\//i, 'an http(s) URL')))
+    ),
+    null
+);
 
-const fitsTextColumn = (value, ctx) => {
-    const bytes = Buffer.byteLength(value ?? '');
-    return bytes <= TEXT_COLUMN_BYTES
-        || ctx.reject({ expected: `at most ${TEXT_COLUMN_BYTES} bytes`, actual: `${bytes} bytes` });
-};
+const requiredId = () => v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(1)));
 
-const requiredLongText = () => {
-    return type('string.trim').to('string >= 1').narrow(fitsTextColumn);
-};
+const lineId = () => v.optional(v.nullable(v.string()), null);
 
-const optionalLongText = () => {
-    return type('string | null').pipe(trimToNull).narrow(fitsTextColumn).default(null);
-};
+const visibility = () => v.picklist(['public', 'private']);
 
-const optionalUrl = (max) => {
-    return type('string | null')
-        .pipe(trimToNull)
-        .to(`string <= ${max} | null`)
-        .narrow((value, ctx) => value === null || /^https?:\/\//i.test(value) || ctx.mustBe('an http(s) URL'))
-        .default(null);
-};
+// "ml" and "cc" read as "mL". A unit outside the list ("1〜2個") is kept as written; it is only
+// left out of conversions and 塩分・糖質.
+const unit = () => v.optional(
+    v.pipe(
+        v.nullable(v.string()),
+        v.transform(normalizeUnit),
+        v.nullable(v.pipe(v.string(), v.maxLength(50)))
+    ),
+    null
+);
 
-const toNumber = (value, ctx) => {
-    if (typeof value !== 'string') {
-        return value;
-    }
+const ingredientSchema = v.pipe(
+    v.object({
+        id: lineId(),
+        name: requiredText(255),
+        amount: v.optional(
+            v.pipe(
+                v.nullable(v.union([v.string(), v.number()])),
+                v.transform((value) => toNumber(trimToNull(value))),
+                v.nullable(numeric(v.minValue(0), v.maxValue(99999999.99)))
+            ),
+            null
+        ),
+        unit: unit()
+    }),
+    v.transform((item) => (WORD_UNITS.has(item.unit) ? { ...item, amount: null } : item))
+);
 
-    const number = Number(value);
-    return Number.isNaN(number) ? ctx.error('a number') : number;
-};
-
-const optionalNumber = (max) => {
-    return type('string | number | null')
-        .pipe(trimToNull, toNumber)
-        .to(`0 <= number <= ${max} | null`)
-        .default(null);
-};
-
-// 更新時に残す既存行の ID。新しく足す行は null
-const optionalId = () => {
-    return type('string | number | null')
-        .pipe(trimToNull, toNumber)
-        .to('number.integer >= 1 | null')
-        .default(null);
-};
-
-// 省略は現状維持、[] は全削除として db 層が扱う
-const rows = (rowSchema) => {
-    return rowSchema.array().optional();
-};
-
-const environmentSchema = type({
-    id: optionalId(),
-    key_name: requiredText(255),
-    value: requiredText(255)
+const stepSchema = v.object({
+    id: lineId(),
+    body: requiredText(),
+    image_url: optionalUrl(512)
 });
 
-const ingredientSchema = type({
-    id: optionalId(),
-    name: requiredText(255),
-    amount: optionalNumber(99999999.99), // DECIMAL(10, 2)
-    unit: optionalText(50)
-});
+const servings = () => v.optional(
+    v.pipe(
+        v.nullable(v.union([v.string(), v.number()])),
+        v.transform((value) => toNumber(trimToNull(value))),
+        v.nullable(numeric(v.integer(), v.minValue(1), v.maxValue(99)))
+    ),
+    null
+);
 
-const stepSchema = type({
-    id: optionalId(),
-    body: requiredLongText(),
-    image_url: optionalUrl(255)
-});
+const textList = (maxItems) => v.pipe(v.array(requiredText(100)), v.maxLength(maxItems));
 
-// parent_recipe_id は service 層が :id から決める
-const recipeSchema = type({
+const recipeFields = {
     title: requiredText(255),
-    description: optionalLongText(),
-    default_branch: requiredText(255).default('main'),
-    thumbnail: optionalUrl(255),
-    recipe_status: type.enumerated('public', 'private', 'public_draft', 'private_draft').default('public'),
-    fork_type: type.enumerated('original', 'arrange', 'port').default('original'), // port = 別の環境・人数に作り直したもの
-    environment: rows(environmentSchema),
-    ingredients: rows(ingredientSchema),
-    steps: rows(stepSchema),
+    description: optionalText(),
+    thumbnail: optionalUrl(512),
+    servings: servings(),
+    tools: v.optional(textList(30)),
+    ingredients: v.optional(v.array(ingredientSchema)),
+    steps: v.optional(v.array(stepSchema)),
     commit_message: optionalText(255)
+};
+
+const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
+
+const createRecipeSchema = v.object({
+    ...recipeFields,
+    visibility: v.optional(visibility(), 'public')
 });
 
-// .default() はオブジェクトの項目にしか効かない
-const forkTypeSchema = type('undefined').pipe(() => 'arrange').or(type.enumerated('arrange', 'port'));
+const updateRecipeSchema = v.object({
+    ...recipeFields,
+    visibility: v.optional(visibility())
+});
 
-const pullRequestSchema = type({
+// servings ports the recipe to that many people; grams also writes every weighable amount in g.
+const forkSchema = v.object({
+    title: optionalText(255),
+    visibility: v.optional(visibility(), 'private'),
+    servings: servings(),
+    grams: v.optional(v.boolean(), false)
+});
+
+const portQuerySchema = v.object({
+    servings: servings(),
+    grams: v.optional(
+        v.pipe(
+            v.union([v.picklist(['true', 'false', '1', '0']), v.boolean()]),
+            v.transform((value) => value === true || value === 'true' || value === '1')
+        ),
+        false
+    )
+});
+
+const csv = () => v.optional(
+    v.pipe(
+        v.string(),
+        v.transform((value) => value.split(',').map((item) => item.trim()).filter(Boolean)),
+        v.array(v.pipe(v.string(), v.maxLength(100))),
+        v.maxLength(30)
+    ),
+    ''
+);
+
+const queryNumber = (max, fallback) => {
+    const schema = v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(1), v.maxValue(max)));
+    return fallback === undefined ? v.optional(schema) : v.optional(schema, fallback);
+};
+
+const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
+
+// tools: recipes that list tools, all inside this set; an empty list does not filter.
+const searchQuerySchema = v.pipe(
+    v.object({
+        q: queryText(),
+        tools: csv(),
+        servings: queryNumber(99),
+        limit: queryNumber(100, 50)
+    }),
+    v.check(
+        (query) => query.q !== '' || query.tools.length > 0 || query.servings !== undefined,
+        'a search with a keyword or a filter'
+    )
+);
+
+// kind is still accepted from older clients; every tag is a tool now.
+const setupTagQuerySchema = v.object({
+    kind: v.optional(v.picklist(['heat', 'tool'])),
+    q: queryText(),
+    limit: queryNumber(50, 20)
+});
+
+const ingredientQuerySchema = v.object({
+    q: queryText(),
+    limit: queryNumber(50, 20)
+});
+
+const userSearchSchema = v.object({
+    q: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
+    limit: queryNumber(50, 20)
+});
+
+// sort=stars lists the most liked first; otherwise the most recently updated first.
+const ownerRecipesQuerySchema = v.object({
+    sort: v.optional(v.picklist(['updated', 'stars']), 'updated')
+});
+
+const pullRequestSchema = v.object({
     title: requiredText(255),
-    content: optionalLongText(),
-    commit_message: optionalText(255)
+    content: optionalText()
 });
 
-const issueSchema = type({
+const issueSchema = v.object({
     title: requiredText(255),
-    content: optionalLongText(),
+    content: optionalText()
+});
+
+const commentSchema = v.object({
+    body: requiredText(2000)
+});
+
+const collaboratorRole = v.picklist(['editor', 'viewer']);
+
+const collaboratorSchema = v.object({
+    username: requiredText(255),
+    role: v.optional(collaboratorRole, 'editor')
+});
+
+const collaboratorRoleSchema = v.object({
+    role: collaboratorRole
+});
+
+const commitMessageEntries = {
     commit_message: optionalText(255)
+};
+
+const commitMessageSchema = v.object(commitMessageEntries);
+
+const mergeSchema = v.object({
+    ...commitMessageEntries,
+    expected_head: v.optional(v.nullable(v.string()), null)
 });
 
-const commitMessageSchema = type({
-    commit_message: optionalText(255)
+const recipeParamsEntries = {
+    id: v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))
+};
+
+const recipeParamsSchema = v.object(recipeParamsEntries);
+
+// :id is a pull request id on the /pull-request routes.
+const pullRequestParamsSchema = v.object({
+    id: requiredId()
 });
 
-const mergeSchema = commitMessageSchema.merge({
-    expected_digest: type(/^[0-9a-f]{64}$/).or('null').default(null)
+const commitParamsSchema = v.object({
+    ...recipeParamsEntries,
+    commitId: v.pipe(v.string(), v.regex(/^[0-9a-zA-Z]{1,64}$/))
 });
 
-// :id は /pull-request 系だけプルリクエスト ID
-const recipeParamsSchema = type({
-    id: type('string | number').pipe(toNumber).to('number.integer >= 1')
-});
-
-const commitParamsSchema = recipeParamsSchema.merge({
-    commitId: type(/^[0-9a-zA-Z]{1,64}$/)
+const collaboratorParamsSchema = v.object({
+    ...recipeParamsEntries,
+    userId: requiredId()
 });
 
 module.exports = {
-    recipeSchema,
-    forkTypeSchema,
+    savedRecipeIdSchema,
+    createRecipeSchema,
+    updateRecipeSchema,
+    forkSchema,
+    portQuerySchema,
+    searchQuerySchema,
+    setupTagQuerySchema,
+    ingredientQuerySchema,
+    userSearchSchema,
+    ownerRecipesQuerySchema,
     pullRequestSchema,
     issueSchema,
+    commentSchema,
+    collaboratorSchema,
+    collaboratorRoleSchema,
     commitMessageSchema,
     mergeSchema,
     recipeParamsSchema,
-    commitParamsSchema
+    pullRequestParamsSchema,
+    commitParamsSchema,
+    collaboratorParamsSchema
 };
