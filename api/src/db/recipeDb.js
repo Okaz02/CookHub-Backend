@@ -6,7 +6,7 @@ const { generatePublicId } = require('../utils/publicId');
 
 function collaboratorIdsColumn(recipeAlias, role = null) {
     const roleFilter = role ? ` AND c.role = '${role}'` : '';
-    return `(SELECT GROUP_CONCAT(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id${roleFilter})`;
+    return `(SELECT JSON_ARRAYAGG(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id${roleFilter})`;
 }
 
 const RECIPE_SELECT = `

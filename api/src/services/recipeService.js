@@ -33,18 +33,8 @@ const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const MAX_FAMILY_NODES = 2000;
 const LIST_LIMIT = 100;
 
-function toCollaboratorIds(value) {
-    if (Array.isArray(value)) {
-        return value.map(Number);
-    }
-    if (value == null || value === '') {
-        return [];
-    }
-    return String(value).split(',').map(Number);
-}
-
 function isMember(ownerId, collaboratorIds, viewerId) {
-    return viewerId != null && (ownerId === viewerId || toCollaboratorIds(collaboratorIds).includes(viewerId));
+    return viewerId != null && (ownerId === viewerId || (collaboratorIds ?? []).includes(viewerId));
 }
 
 function canView(ownerId, collaboratorIds, visibility, viewerId) {
