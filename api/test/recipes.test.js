@@ -97,3 +97,18 @@ test('長すぎる分量は、読み取る前に断る', async () => {
     assert.match(res.body.issues, /^ingredients\.0\.amount:/);
     assert.equal(state.updates.length, saves);
 });
+
+test('メンバーかどうかを permissions で返す', async (t) => {
+    const recipeDb = require('../src/db/recipeDb');
+    const { getRecipeDetail, getRecipeRow } = recipeDb;
+    t.after(() => Object.assign(recipeDb, { getRecipeDetail, getRecipeRow }));
+    const permissionsWith = async (overrides, token = OWNER_TOKEN) => {
+        recipeDb.getRecipeRow = async () => recipeRow(overrides);
+        recipeDb.getRecipeDetail = async () => ({ ...recipeRow(overrides), ...content, latest_commit: commitRow });
+        return (await app.call('GET', `/recipes/${RECIPE_ID}`, { token })).body.data.permissions;
+    };
+    assert.deepEqual(await permissionsWith({}), { admin: true, push: true, pull: true, member: true });
+    assert.deepEqual(await permissionsWith({ user_id: 99, collaborator_ids: [10] }), { admin: false, push: false, pull: true, member: true });
+    assert.deepEqual(await permissionsWith({ user_id: 99 }), { admin: false, push: false, pull: true, member: false });
+    assert.deepEqual(await permissionsWith({ user_id: 99 }, null), { admin: false, push: false, pull: true, member: false });
+});

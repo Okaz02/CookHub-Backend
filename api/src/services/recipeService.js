@@ -46,13 +46,14 @@ function canView(ownerId, collaboratorIds, visibility, viewerId) {
 }
 
 // push = edit, pull = view, admin = delete / change visibility / manage members.
-// Viewers are members who can only pull.
+// Viewers are members who can only pull. member tells them apart from other readers of a public recipe.
 function toPermissions(row, viewerId) {
     const member = isMember(row.user_id, row.collaborator_ids, viewerId);
     return {
         admin: viewerId != null && row.user_id === viewerId,
         push: isMember(row.user_id, row.editor_ids, viewerId),
-        pull: member || row.visibility === 'public'
+        pull: member || row.visibility === 'public',
+        member
     };
 }
 
