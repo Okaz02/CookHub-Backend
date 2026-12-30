@@ -71,11 +71,11 @@ test('読み取りの上限', { skip }, async (t) => {
         assert.equal((await read(readPaths[0], { ip })).status, 200);
     });
 
-    await t.test('検索は1分30回まで。ほかの読み取りとは別に数える', async () => {
+    await t.test('検索は1分60回まで。ほかの読み取りとは別に数える', async () => {
         const ip = '192.0.2.40';
-        await useUp('recipe-search', `ip:${ip}`, 29);
+        await useUp('recipe-search', `ip:${ip}`, 59);
         assert.deepEqual(await statusesOf([searchPath, searchPath, readPaths[0]], { ip }), [200, 429, 200]);
-        await useUp('recipe-search', `user:${other.user_id}`, 29);
+        await useUp('recipe-search', `user:${other.user_id}`, 59);
         assert.deepEqual(await statusesOf([searchPath, searchPath], { ip, token: other.token }), [200, 429]);
     });
 

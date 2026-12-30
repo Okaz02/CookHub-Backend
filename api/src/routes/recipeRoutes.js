@@ -30,7 +30,7 @@ const ONE_HOUR = 60 * ONE_MINUTE;
 const recipeWriteLimit = rateLimit({ name: 'recipe-write', windowMs: ONE_HOUR, max: 300, key: byAccount });
 const recipePostLimit = rateLimit({ name: 'recipe-post', windowMs: ONE_HOUR, max: 120, key: byAccount });
 const recipeReadLimit = rateLimit({ name: 'recipe-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
-const recipeSearchLimit = rateLimit({ name: 'recipe-search', windowMs: ONE_MINUTE, max: 30, key: byAccountOrNetwork });
+const recipeSearchLimit = rateLimit({ name: 'recipe-search', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 const recipeListLimit = rateLimit({ name: 'recipe-list', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 
 const byId = [validateParams(recipeParamsSchema), resolveRecipe];
