@@ -97,15 +97,21 @@ async function getRecipeDetail(recipeId) {
     return { ...row, ...recipeContent, latest_commit: commits[0] || null };
 }
 
+const STARS_COUNT = '(SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id)';
+
+async function listRecipesSelectedBy(idQuery, params) {
+    const [rows] = await pool.query(idQuery, params);
+    return listRecipesByIds(rows.map((row) => row.recipe_id));
+}
+
 async function listPopularRecipes(limit) {
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT}
+    return listRecipesSelectedBy(
+        `SELECT r.recipe_id FROM recipes r
          WHERE r.visibility = 'public'
-         ORDER BY stars_count DESC, r.updated_at DESC
+         ORDER BY ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
         [limit]
     );
-    return rows;
 }
 
 function escapeLike(value) {
@@ -120,7 +126,7 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     if (q) {
         const pattern = `%${escapeLike(q)}%`;
         conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
-            OR EXISTS (SELECT 1 FROM recipe_ingredients i WHERE i.recipe_id = r.recipe_id AND i.name LIKE ?))`);
+            OR r.recipe_id IN (SELECT i.recipe_id FROM recipe_ingredients i WHERE i.name LIKE ?))`);
         params.push(pattern, pattern, pattern, pattern);
     }
     if (tools.length > 0) {
@@ -133,31 +139,34 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
         params.push(servings);
     }
 
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT}
+    return listRecipesSelectedBy(
+        `SELECT r.recipe_id
+         FROM recipes r
+         JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
+         JOIN accounts a ON a.user_id = r.owner_id
          WHERE ${conditions.join(' AND ')}
-         ORDER BY stars_count DESC, r.updated_at DESC
+         ORDER BY ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
         [...params, limit]
     );
-    return rows;
 }
 
-
-const RECENT_ACTIVITY = `(
-    (SELECT COUNT(*) FROM recipe_events ae WHERE ae.recipe_id = r.recipe_id AND ae.created_at > NOW() - INTERVAL ? DAY)
-    + (SELECT COUNT(*) FROM recipes ac WHERE ac.parent_recipe_id = r.recipe_id AND ac.visibility = 'public'
-       AND ac.created_at > NOW() - INTERVAL ? DAY))`;
-
 async function listActiveRecipes(days, limit) {
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT}
-         WHERE r.visibility = 'public' AND ${RECENT_ACTIVITY} > 0
-         ORDER BY ${RECENT_ACTIVITY} DESC, r.updated_at DESC
+    return listRecipesSelectedBy(
+        `SELECT r.recipe_id
+         FROM (
+             SELECT recipe_id FROM recipe_events WHERE created_at > NOW() - INTERVAL ? DAY
+             UNION ALL
+             SELECT parent_recipe_id FROM recipes
+             WHERE parent_recipe_id IS NOT NULL AND visibility = 'public' AND created_at > NOW() - INTERVAL ? DAY
+         ) activity
+         JOIN recipes r ON r.recipe_id = activity.recipe_id
+         WHERE r.visibility = 'public'
+         GROUP BY r.recipe_id, r.updated_at
+         ORDER BY COUNT(*) DESC, r.updated_at DESC
          LIMIT ?`,
-        [days, days, days, days, limit]
+        [days, days, limit]
     );
-    return rows;
 }
 
 async function listFeed(userId, limit) {

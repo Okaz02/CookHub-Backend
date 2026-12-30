@@ -1,0 +1,66 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { skip, startIntegrationApp } = require('./helpers');
+
+test('ランキングと検索', { skip }, async (t) => {
+    const app = await startIntegrationApp();
+    t.after(() => app.close());
+    const [owner, fan, member] = [await app.register('owner'), await app.register('fan'), await app.register('member')];
+    const nextSecond = () => new Promise((resolve) => { setTimeout(resolve, 1100); });
+    const quiet = await app.save(owner, { title: '静かな煮物', tools: ['鍋'], servings: 2 });
+    const liked = await app.save(owner, { title: '人気の煮物', tools: ['鍋', 'IH'], servings: 4, ingredients: [{ name: '大根', amount: '1本' }] });
+    const busy = await app.save(owner, { title: '活発な焼き物', description: '大根おろしを添える' });
+    const secret = await app.save(owner, { title: '秘密の煮物', visibility: 'private' });
+    await app.call('POST', `/recipes/${liked.id}/star`, { token: fan.token });
+    await app.save(owner, { id: busy.id, title: '活発な焼き物', servings: 3 });
+    await app.fork(fan, busy.id, { title: '公開の派生', visibility: 'public' });
+    await app.fork(fan, quiet.id, { title: '非公開の派生', visibility: 'private' });
+    await nextSecond();
+    await app.save(owner, { id: secret.id, title: '秘密の煮物', servings: 1 });
+    const titles = async (path, user) => {
+        const { data } = (await app.call('GET', path, { token: user?.token })).body;
+        return (data.recipes ?? data).map((recipe) => recipe.title);
+    };
+    const search = (query) => `/recipes/search?${new URLSearchParams(query)}`;
+
+    await t.test('並び順と、非公開を除くこと', async () => {
+        assert.equal((await titles('/recipes/popular'))[0], '人気の煮物');
+        const active = await titles('/recipes/active');
+        assert.equal(active[0], '活発な焼き物');
+        for (const list of [active, await titles('/recipes/popular')]) {
+            assert.deepEqual(list.toSorted(), ['公開の派生', '人気の煮物', '活発な焼き物', '静かな煮物'].toSorted());
+        }
+        await app.admin.query('UPDATE recipe_events SET created_at = NOW() - INTERVAL 40 DAY');
+        await app.admin.query('UPDATE recipes SET created_at = NOW() - INTERVAL 40 DAY');
+        assert.deepEqual(await titles('/recipes/active'), []);
+    });
+
+    await t.test('検索の条件', async () => {
+        assert.deepEqual(await titles(search({ q: '煮物' })), ['人気の煮物', '静かな煮物']);
+        assert.deepEqual((await titles(search({ q: '煮物' }), owner)).toSorted(), ['人気の煮物', '秘密の煮物', '静かな煮物'].toSorted());
+        assert.deepEqual((await titles(search({ q: '大根' }))).toSorted(), ['人気の煮物', '公開の派生', '活発な焼き物'].toSorted());
+        assert.deepEqual(await titles(search({ tools: '鍋' })), ['静かな煮物']);
+        assert.deepEqual(await titles(search({ q: '煮物', servings: 4 })), ['人気の煮物']);
+        assert.deepEqual(await titles(search({ q: '100%' })), []);
+        await app.call('POST', `/recipes/${secret.id}/collaborators`, { token: owner.token, body: { username: 'member' } });
+        assert.ok((await titles(search({ q: '秘密' }), member)).includes('秘密の煮物'));
+    });
+
+    await t.test('一覧に出ないレシピの分まで、列を計算しない', async () => {
+        const ids = Array.from({ length: 1500 }, (_, index) => 1000 + index);
+        await app.admin.query('INSERT INTO recipes (recipe_id, public_id, owner_id) VALUES ?', [ids.map((id) => [id, String(id).padStart(12, '0'), owner.user_id])]);
+        await app.admin.query('INSERT INTO recipe_contents (recipe_id, title) VALUES ?', [ids.map((id) => [id, `一覧${id}`])]);
+        await app.admin.query('INSERT INTO recipe_events (recipe_id, actor_id, kind, message) VALUES ?', [ids.map((id) => [id, owner.user_id, 'create', 'm'])]);
+        const { pool } = require('../../src/db/pool');
+        const original = pool.query;
+        const selects = [];
+        pool.query = (...args) => { selects.push(String(args[0])); return original(...args); };
+        t.after(() => { pool.query = original; });
+        for (const path of ['/recipes/popular', '/recipes/active', search({ q: '一覧' })]) {
+            selects.length = 0;
+            assert.ok((await titles(path)).length >= 50);
+            const withColumns = selects.filter((sql) => sql.includes('AS last_change'));
+            assert.ok(withColumns.length === 1 && /WHERE r\.recipe_id IN \(\?\)\s*$/.test(withColumns[0]), path);
+        }
+    });
+});
