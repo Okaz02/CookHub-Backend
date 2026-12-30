@@ -65,3 +65,24 @@ test('保存では変わった列だけを書き込む', async () => {
     assert.equal(res.status, 200);
     assert.deepEqual(state.updates.at(-1), { changes: { description: 'new' }, message: 'レシピを更新: 肉じゃが' });
 });
+
+test('コミットの作者のメールアドレスは返さない', async () => {
+    const recipe = await app.call('GET', `/recipes/${RECIPE_ID}`);
+    assert.deepEqual(recipe.body.data.latest_commit.author, { username: 'tanaka' });
+    assert.deepEqual(recipe.body.data.recent_commits[0].author, { username: 'tanaka' });
+    const commits = await app.call('GET', `/recipes/${RECIPE_ID}/commits`);
+    assert.deepEqual(commits.body.data[0].author, { username: 'tanaka' });
+});
+
+test('認証と入力の間違いは決まった形の JSON で返す', async () => {
+    const noAuth = await app.call('PUT', '/recipes', { body: {} });
+    assert.deepEqual([noAuth.status, noAuth.body.error], [401, '認証が必要です']);
+    const badToken = await app.call('GET', '/recipes/home', { token: 'x' });
+    assert.deepEqual([badToken.status, badToken.body.error], [401, 'トークンが無効です']);
+    const cookieOnly = await app.call('PUT', '/recipes', { headers: { Cookie: `a=b; cookhub_session=${OWNER_TOKEN}` } });
+    assert.equal(cookieOnly.status, 403);
+    const badId = await app.call('GET', '/recipes/1');
+    assert.deepEqual([badId.status, badId.body.error], [400, '送った内容に誤りがあります']);
+    const missing = await app.call('GET', '/recipes/BBBBBBBBBBBB');
+    assert.equal(missing.status, 404);
+});
