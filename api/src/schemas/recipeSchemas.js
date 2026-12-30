@@ -162,14 +162,24 @@ const queryNumber = (max, fallback) => {
 
 const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
 
-// tools: recipes that list tools, all inside this set; an empty list does not filter.
+// tools (comma separated) and tool (repeated, commas kept): recipes that list tools, all inside this set;
+// an empty list does not filter.
 const searchQuerySchema = v.pipe(
     v.object({
         q: queryText(),
         tools: csv(),
+        tool: v.optional(
+            v.pipe(
+                v.union([v.string(), v.array(v.string())]),
+                v.transform((value) => [value].flat()),
+                textList(30)
+            ),
+            () => []
+        ),
         servings: queryNumber(99),
         limit: queryNumber(100, 50)
     }),
+    v.transform(({ tool, ...query }) => ({ ...query, tools: [...new Set([...query.tools, ...tool])] })),
     v.check(
         (query) => query.q !== '' || query.tools.length > 0 || query.servings !== undefined,
         'a search with a keyword or a filter'

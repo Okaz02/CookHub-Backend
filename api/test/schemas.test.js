@@ -4,7 +4,7 @@ const v = require('valibot');
 const { loadModule } = require('./helpers');
 
 const { registerSchema, loginSchema } = loadModule('schemas/accountSchemas.js');
-const { createRecipeSchema, pullRequestSchema, issueSchema } = loadModule('schemas/recipeSchemas.js');
+const { createRecipeSchema, pullRequestSchema, issueSchema, searchQuerySchema } = loadModule('schemas/recipeSchemas.js');
 
 const LONGEST_TEXT = 'あ'.repeat(21845);
 const TOO_LONG_TEXT = 'あ'.repeat(21846);
@@ -59,4 +59,13 @@ test('見えない文字や決まった名前は、ユーザー名に使えな�
     const startedAt = performance.now();
     accepts('👩‍'.repeat(20_000));
     assert.ok(performance.now() - startedAt < 500);
+});
+
+test('器具名のカンマを、検索の tool では区切りとして読まない', () => {
+    const toolsOf = (query) => v.parse(searchQuerySchema, query).tools;
+    assert.deepEqual(toolsOf({ tools: '鍋, IH' }), ['鍋', 'IH']);
+    assert.deepEqual(toolsOf({ tool: '鍋,大' }), ['鍋,大']);
+    assert.deepEqual(toolsOf({ tool: ['鍋,大', 'IH'], tools: 'IH,オーブン' }), ['IH', 'オーブン', '鍋,大']);
+    assert.ok(!v.is(searchQuerySchema, { tool: Array.from({ length: 31 }, (_, index) => `t${index}`) }));
+    assert.ok(!v.is(searchQuerySchema, { tool: ['  '] }));
 });
