@@ -164,4 +164,12 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         const defaults = [...seed.matchAll(/\('tool', '(.+?)'\)/g)].map((match) => match[1]);
         assert.deepEqual((await names('')).toSorted(), ['銅の鍋', ...defaults].toSorted());
     });
+
+    await t.test('無効になったアカウントは、共同編集者に追加するときも無い人と同じ', async () => {
+        const recipe = await app.save(tanaka, {});
+        await app.register('left');
+        await app.admin.query("UPDATE accounts SET is_active = FALSE WHERE username = 'left'");
+        const add = (username) => app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: tanaka.token, body: { username } });
+        assert.deepEqual([(await add('left')).status, (await add('nobody')).status], [404, 404]);
+    });
 });

@@ -560,7 +560,7 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     const { username, role } = v.parse(collaboratorSchema, payload ?? {});
 
     const account = await accountDb.getAccountByUsername(username);
-    if (!account) {
+    if (!account || !account.is_active) {
         throw httpError(404, `ユーザー「${username}」が見つかりません`);
     }
     if (account.user_id === recipe.user_id) {
