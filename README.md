@@ -201,7 +201,7 @@ APIサーバーの起動時に削除する。取り込みが済むとフォー�
 
 ```env
 DOLT_ROOT_PASSWORD=xxxxx     # Dolt の root ユーザー (コンテナ内からのみ接続可)
-COOKHUB_DB_PASSWORD=xxxxx    # API が使う cookhub ユーザーのパスワード
+DOLT_PASSWORD=xxxxx          # API が使う cookhub ユーザーのパスワード
 ```
 
 ```bash
@@ -216,7 +216,7 @@ docker compose up -d
 DOLT_HOST=127.0.0.1
 DOLT_PORT=3306
 DOLT_USER=cookhub
-DOLT_PASSWORD=xxxxx          # COOKHUB_DB_PASSWORD と同じ値
+DOLT_PASSWORD=xxxxx          # プロジェクト直下の .env の DOLT_PASSWORD と同じ値
 DOLT_DATABASE=cookhub
 DOLT_AUTO_COMMIT=true        # レシピの中身を書き換えるたびにDoltコミットを作る
 PORT=3001                    # 任意 (デフォルト: 3001)
