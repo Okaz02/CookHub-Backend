@@ -35,6 +35,30 @@ test('ランキングと検索', { skip }, async (t) => {
         assert.deepEqual(await titles('/recipes/active'), []);
     });
 
+    await t.test('人気と活発には、1人のレシピを3件まで出す', async () => {
+        const [many, few] = [await app.register('many'), await app.register('few')];
+        const single = await app.save(few, { title: '1件だけの人' });
+        const recipes = [];
+        for (let index = 0; index < 5; index += 1) {
+            recipes.push(await app.save(many, { title: `多い人${index}` }));
+        }
+        for (const index of [4, 2, 0]) {
+            await app.call('POST', `/recipes/${recipes[index].id}/star`, { token: fan.token });
+            await app.save(many, { id: recipes[index].id, title: `多い人${index}`, servings: 2 });
+        }
+        for (const path of ['/recipes/popular', '/recipes/active']) {
+            const listed = (await titles(path)).filter((title) => title.startsWith('多い人'));
+            assert.deepEqual(listed.toSorted(), ['多い人0', '多い人2', '多い人4'], path);
+            assert.ok((await titles(path)).includes(single.title), path);
+        }
+        const home = (await app.call('GET', '/recipes/home')).body.data;
+        for (const list of [home.popular_recipes, home.active_recipes]) {
+            assert.equal(list.filter((recipe) => recipe.owner.username === 'many').length, 3);
+        }
+        assert.equal((await titles(search({ q: '多い人' }))).length, 5);
+        assert.equal((await titles('/users/many/recipes')).length, 5);
+    });
+
     await t.test('検索の条件', async () => {
         assert.deepEqual(await titles(search({ q: '煮物' })), ['人気の煮物', '静かな煮物']);
         assert.deepEqual((await titles(search({ q: '煮物' }), owner)).toSorted(), ['人気の煮物', '秘密の煮物', '静かな煮物'].toSorted());
@@ -48,9 +72,12 @@ test('ランキングと検索', { skip }, async (t) => {
 
     await t.test('一覧に出ないレシピの分まで、列を計算しない', async () => {
         const ids = Array.from({ length: 1500 }, (_, index) => 1000 + index);
-        await app.admin.query('INSERT INTO recipes (recipe_id, public_id, owner_id) VALUES ?', [ids.map((id) => [id, String(id).padStart(12, '0'), owner.user_id])]);
+        const ownerIdOf = (id) => 10_000 + Math.floor((id - 1000) / 3);
+        const ownerIds = [...new Set(ids.map(ownerIdOf))];
+        await app.admin.query('INSERT INTO accounts (user_id, username, email) VALUES ?', [ownerIds.map((id) => [id, `owner${id}`, `owner${id}@example.com`])]);
+        await app.admin.query('INSERT INTO recipes (recipe_id, public_id, owner_id) VALUES ?', [ids.map((id) => [id, String(id).padStart(12, '0'), ownerIdOf(id)])]);
         await app.admin.query('INSERT INTO recipe_contents (recipe_id, title) VALUES ?', [ids.map((id) => [id, `一覧${id}`])]);
-        await app.admin.query('INSERT INTO recipe_events (recipe_id, actor_id, kind, message) VALUES ?', [ids.map((id) => [id, owner.user_id, 'create', 'm'])]);
+        await app.admin.query('INSERT INTO recipe_events (recipe_id, actor_id, kind, message) VALUES ?', [ids.map((id) => [id, ownerIdOf(id), 'create', 'm'])]);
         const { pool } = require('../../src/db/pool');
         const original = pool.query;
         const selects = [];

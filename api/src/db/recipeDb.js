@@ -113,14 +113,28 @@ async function listRecipesSelectedBy(idQuery, params) {
     return listRecipesByIds(rows.map((row) => row.recipe_id));
 }
 
+const MAX_RANKED_PER_OWNER = 3;
+
+function rankedWithinOwner(scoredRecipes) {
+    return `SELECT recipe_id
+         FROM (
+             SELECT recipe_id, score, updated_at,
+                    ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY score DESC, updated_at DESC, recipe_id DESC) AS rank_within_owner
+             FROM (${scoredRecipes}) scored
+         ) ranked
+         WHERE rank_within_owner <= ${MAX_RANKED_PER_OWNER}
+         ORDER BY score DESC, updated_at DESC, recipe_id DESC
+         LIMIT ?`;
+}
+
 async function listPopularRecipes(limit) {
     return listRecipesSelectedBy(
-        `SELECT r.recipe_id
-         FROM recipes r
-         JOIN accounts a ON a.user_id = r.owner_id
-         WHERE ${isPublic('r', 'a')}
-         ORDER BY ${STARS_COUNT} DESC, r.updated_at DESC
-         LIMIT ?`,
+        rankedWithinOwner(
+            `SELECT r.recipe_id, r.owner_id, r.updated_at, ${STARS_COUNT} AS score
+             FROM recipes r
+             JOIN accounts a ON a.user_id = r.owner_id
+             WHERE ${isPublic('r', 'a')}`
+        ),
         [limit]
     );
 }
@@ -164,19 +178,19 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
 
 async function listActiveRecipes(days, limit) {
     return listRecipesSelectedBy(
-        `SELECT r.recipe_id
-         FROM (
-             SELECT recipe_id FROM recipe_events WHERE created_at > NOW() - INTERVAL ? DAY
-             UNION ALL
-             SELECT f.parent_recipe_id FROM recipes f JOIN accounts fa ON fa.user_id = f.owner_id
-             WHERE f.parent_recipe_id IS NOT NULL AND ${isPublic('f', 'fa')} AND f.created_at > NOW() - INTERVAL ? DAY
-         ) activity
-         JOIN recipes r ON r.recipe_id = activity.recipe_id
-         JOIN accounts a ON a.user_id = r.owner_id
-         WHERE ${isPublic('r', 'a')}
-         GROUP BY r.recipe_id, r.updated_at
-         ORDER BY COUNT(*) DESC, r.updated_at DESC
-         LIMIT ?`,
+        rankedWithinOwner(
+            `SELECT r.recipe_id, r.owner_id, r.updated_at, COUNT(*) AS score
+             FROM (
+                 SELECT recipe_id FROM recipe_events WHERE created_at > NOW() - INTERVAL ? DAY
+                 UNION ALL
+                 SELECT f.parent_recipe_id FROM recipes f JOIN accounts fa ON fa.user_id = f.owner_id
+                 WHERE f.parent_recipe_id IS NOT NULL AND ${isPublic('f', 'fa')} AND f.created_at > NOW() - INTERVAL ? DAY
+             ) activity
+             JOIN recipes r ON r.recipe_id = activity.recipe_id
+             JOIN accounts a ON a.user_id = r.owner_id
+             WHERE ${isPublic('r', 'a')}
+             GROUP BY r.recipe_id, r.owner_id, r.updated_at`
+        ),
         [days, days, limit]
     );
 }
