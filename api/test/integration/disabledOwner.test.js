@@ -1,0 +1,84 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { skip, startIntegrationApp } = require('./helpers');
+
+test('無効にしたアカウントのレシピ', { skip }, async (t) => {
+    const app = await startIntegrationApp();
+    t.after(() => app.close());
+    const [leaver, member, reader] = [await app.register('leaver'), await app.register('member'), await app.register('reader')];
+    const get = (path, user) => app.call('GET', path, { token: user?.token });
+    const setActive = (active) => app.admin.query('UPDATE accounts SET is_active = ? WHERE username = ?', [active, 'leaver']);
+    const saved = await app.save(leaver, { title: '去った人の煮物' });
+    await app.save(leaver, { title: '器具と材料', tools: ['去った人の鍋'], ingredients: [{ name: '去った人の芋', amount: '1個' }] });
+    await app.call('POST', `/recipes/${saved.id}/collaborators`, { token: leaver.token, body: { username: 'member' } });
+    const fork = await app.fork(reader, saved.id, { title: '残る煮物', visibility: 'public' });
+    await app.save(reader, { id: fork.id, title: '残る煮物', servings: 3 });
+    const proposal = await app.propose(reader, fork.id);
+    const target = await app.save(reader, { title: '提案先', visibility: 'public' });
+    const leaversFork = await app.fork(leaver, target.id, { title: '去った人のアレンジ', visibility: 'public' });
+    await app.save(leaver, { id: leaversFork.id, title: '去った人のアレンジ', servings: 5 });
+    const leaversProposal = await app.propose(leaver, leaversFork.id, { title: '味を変えたい' });
+    await app.call('POST', '/users/leaver/follow', { token: reader.token });
+    const lists = [
+        '/recipes/home', '/recipes/popular', '/recipes/active', '/recipes/feed', `/recipes/search?q=${encodeURIComponent('去った人')}`,
+        '/recipes/search?q=leaver', `/recipes/setup-tags?q=${encodeURIComponent('去った人')}`, `/recipes/ingredients?q=${encodeURIComponent('去った人')}`,
+        `/recipes/${fork.id}`, `/recipes/${fork.id}/commits`, `/recipes/${fork.id}/family`, `/recipes/${target.id}/family`
+    ];
+    const shownNames = async (path) => {
+        const { status, body } = await get(path, reader);
+        assert.equal(status, 200, path);
+        return JSON.stringify(body).match(/去った人の(?:煮物|鍋|芋|アレンジ)/g) ?? [];
+    };
+
+    await t.test('有効なあいだは、どこにも今までどおり出る', async () => {
+        for (const path of lists) {
+            assert.ok((await shownNames(path)).length > 0, path);
+        }
+        const { data } = (await get(`/recipes/${target.id}`)).body;
+        assert.deepEqual([data.arrangements_count, data.permissions], [1, { admin: false, push: false, pull: true, member: false }]);
+    });
+
+    await setActive(false);
+
+    await t.test('公開レシピは一覧・検索・候補に出ず、直接開いても 404 になる', async () => {
+        for (const path of lists) {
+            assert.deepEqual(await shownNames(path), [], path);
+        }
+        for (const path of ['', '/commits', '/family', '/port?servings=2', '/pull-requests']) {
+            assert.equal((await get(`/recipes/${saved.id}${path}`, reader)).status, 404, path);
+        }
+        assert.equal((await app.call('POST', `/recipes/${saved.id}/star`, { token: reader.token })).status, 404);
+        assert.equal((await app.call('POST', `/recipes/${saved.id}/fork`, { token: reader.token })).status, 404);
+        const { data } = (await get(`/recipes/${target.id}`, reader)).body;
+        assert.deepEqual([data.arrangements_count, data.arrangements, data.pull_requests[0].source_recipe_id], [0, [], leaversFork.id]);
+    });
+
+    await t.test('アレンジは残り、元の名前だけ消える', async () => {
+        const { status, body } = await get(`/recipes/${fork.id}`);
+        assert.equal(status, 200);
+        assert.deepEqual([body.data.is_fork, body.data.parent, body.data.parent_recipe_id], [true, null, null]);
+        assert.equal((await get('/recipes/popular')).body.data.some((recipe) => recipe.id === fork.id), true);
+        assert.equal((await app.call('PUT', '/recipes', { token: reader.token, body: { id: fork.id, title: '残る煮物', description: '続き' } })).status, 200);
+    });
+
+    await t.test('メンバーは、共有されたレシピを今までどおり見て編集できる', async () => {
+        assert.equal((await get(`/recipes/${saved.id}`, member)).body.data.title, '去った人の煮物');
+        assert.equal((await get('/recipes/shared', member)).body.data.length, 1);
+        assert.equal((await app.call('PUT', '/recipes', { token: member.token, body: { id: saved.id, title: '去った人の煮物', description: '直した' } })).status, 200);
+    });
+
+    await t.test('提案した人と受け取った人は、提案をたどれる', async () => {
+        const own = await get(`/recipes/${proposal.id}/pull-request`, reader);
+        assert.deepEqual([own.status, own.body.data.target_title, own.body.data.before], [200, null, null]);
+        const received = await get(`/recipes/${leaversProposal.id}/pull-request`, reader);
+        assert.deepEqual([received.status, received.body.data.title], [200, '味を変えたい']);
+        assert.equal((await get(`/recipes/${leaversProposal.id}/pull-request`, member)).status, 404);
+    });
+
+    await t.test('有効に戻すと、また見える', async () => {
+        await setActive(true);
+        for (const path of lists) {
+            assert.ok((await shownNames(path)).length > 0, path);
+        }
+    });
+});

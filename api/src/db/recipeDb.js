@@ -9,11 +9,19 @@ function collaboratorIdsColumn(recipeAlias, role = null) {
     return `(SELECT JSON_ARRAYAGG(c.user_id) FROM recipe_collaborators c WHERE c.recipe_id = ${recipeAlias}.recipe_id${roleFilter})`;
 }
 
+function isPublic(recipeAlias, ownerAlias) {
+    return `(${recipeAlias}.visibility = 'public' AND ${ownerAlias}.is_active)`;
+}
+
 const PARENT_COLUMNS = `
            pr.public_id AS parent_public_id,
            pr.owner_id AS parent_owner_id,
-           pr.visibility AS parent_visibility,
+           ${isPublic('pr', 'pa')} AS parent_is_public,
            ${collaboratorIdsColumn('pr')} AS parent_collaborator_ids`;
+
+const PARENT_JOINS = `
+    LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id
+    LEFT JOIN accounts pa ON pa.user_id = pr.owner_id`;
 
 const EXCERPT_LENGTH = 200;
 
@@ -23,6 +31,7 @@ const recipeSelect = (description) => `
            r.parent_recipe_id,
            ${PARENT_COLUMNS},
            r.visibility,
+           ${isPublic('r', 'a')} AS is_public,
            r.base_commit,
            r.created_at,
            r.updated_at,
@@ -35,14 +44,14 @@ const recipeSelect = (description) => `
            a.avatar_url,
            (SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id) AS stars_count,
            (SELECT COUNT(*) FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id) AS changes_count,
-           (SELECT COUNT(*) FROM recipes ch WHERE ch.parent_recipe_id = r.recipe_id AND ch.visibility = 'public') AS arrangements_count,
+           (SELECT COUNT(*) FROM recipes ch JOIN accounts ca ON ca.user_id = ch.owner_id
+            WHERE ch.parent_recipe_id = r.recipe_id AND ${isPublic('ch', 'ca')}) AS arrangements_count,
            (SELECT ev.message FROM recipe_events ev WHERE ev.recipe_id = r.recipe_id ORDER BY ev.id DESC LIMIT 1) AS last_change,
            ${collaboratorIdsColumn('r')} AS collaborator_ids,
            ${collaboratorIdsColumn('r', 'editor')} AS editor_ids
     FROM recipes r
     JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
-    JOIN accounts a ON a.user_id = r.owner_id
-    LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id`;
+    JOIN accounts a ON a.user_id = r.owner_id${PARENT_JOINS}`;
 
 const RECIPE_SELECT = recipeSelect('rc.description');
 const RECIPE_LIST_SELECT = recipeSelect(`LEFT(rc.description, ${EXCERPT_LENGTH})`);
@@ -51,7 +60,7 @@ const MAX_LISTED_RECIPES = 1000;
 const MAX_LISTED_PULL_REQUESTS = 100;
 const MAX_LISTED_COMMENTS = 200;
 
-const VISIBLE_TO = `(r.visibility = 'public' OR r.owner_id = ?
+const VISIBLE_TO = `(${isPublic('r', 'a')} OR r.owner_id = ?
     OR EXISTS (SELECT 1 FROM recipe_collaborators vc WHERE vc.recipe_id = r.recipe_id AND vc.user_id = ?))`;
 
 function visibleParams(viewerId) {
@@ -106,8 +115,10 @@ async function listRecipesSelectedBy(idQuery, params) {
 
 async function listPopularRecipes(limit) {
     return listRecipesSelectedBy(
-        `SELECT r.recipe_id FROM recipes r
-         WHERE r.visibility = 'public'
+        `SELECT r.recipe_id
+         FROM recipes r
+         JOIN accounts a ON a.user_id = r.owner_id
+         WHERE ${isPublic('r', 'a')}
          ORDER BY ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
         [limit]
@@ -157,11 +168,12 @@ async function listActiveRecipes(days, limit) {
          FROM (
              SELECT recipe_id FROM recipe_events WHERE created_at > NOW() - INTERVAL ? DAY
              UNION ALL
-             SELECT parent_recipe_id FROM recipes
-             WHERE parent_recipe_id IS NOT NULL AND visibility = 'public' AND created_at > NOW() - INTERVAL ? DAY
+             SELECT f.parent_recipe_id FROM recipes f JOIN accounts fa ON fa.user_id = f.owner_id
+             WHERE f.parent_recipe_id IS NOT NULL AND ${isPublic('f', 'fa')} AND f.created_at > NOW() - INTERVAL ? DAY
          ) activity
          JOIN recipes r ON r.recipe_id = activity.recipe_id
-         WHERE r.visibility = 'public'
+         JOIN accounts a ON a.user_id = r.owner_id
+         WHERE ${isPublic('r', 'a')}
          GROUP BY r.recipe_id, r.updated_at
          ORDER BY COUNT(*) DESC, r.updated_at DESC
          LIMIT ?`,
@@ -179,9 +191,9 @@ async function listFeed(userId, limit) {
          JOIN account_follows f ON f.followee_id = e.actor_id AND f.follower_id = ?
          JOIN accounts a ON a.user_id = e.actor_id
          JOIN recipes r ON r.recipe_id = e.recipe_id
-         JOIN recipe_contents rc ON rc.recipe_id = e.recipe_id
-         LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id
-         WHERE r.visibility = 'public'
+         JOIN accounts ra ON ra.user_id = r.owner_id
+         JOIN recipe_contents rc ON rc.recipe_id = e.recipe_id${PARENT_JOINS}
+         WHERE ${isPublic('r', 'ra')}
          ORDER BY e.id DESC
          LIMIT ?`,
         [userId, limit]
@@ -353,6 +365,7 @@ async function deleteRecipe(recipeId, actorId, message) {
             'UPDATE recipes SET parent_recipe_id = NULL, base_commit = NULL WHERE parent_recipe_id = ?',
             [recipeId]
         );
+        const ancestorId = rows[0].ancestor_id;
     }, { lockedRecipeIds: [recipeId] });
     return { commit };
 }
@@ -417,12 +430,12 @@ const pullRequestSelect = (content) => `
            s.public_id AS source_public_id,
            sc.title AS source_title,
            s.owner_id AS source_owner_id,
-           s.visibility AS source_visibility,
+           ${isPublic('s', 'sa')} AS source_is_public,
            ${collaboratorIdsColumn('s')} AS source_collaborator_ids,
            t.public_id AS target_public_id,
            tc.title AS target_title,
            t.owner_id AS target_owner_id,
-           t.visibility AS target_visibility,
+           ${isPublic('t', 'ta')} AS target_is_public,
            ${collaboratorIdsColumn('t')} AS target_collaborator_ids
     FROM recipe_pull_requests p
     JOIN accounts a ON a.user_id = p.user_id
@@ -432,8 +445,10 @@ const pullRequestSelect = (content) => `
     JOIN recipe_contents tc ON tc.recipe_id = p.target_recipe_id`;
 
 const PULL_REQUEST_SELECT = pullRequestSelect('p.content');
+    JOIN accounts sa ON sa.user_id = s.owner_id
 const PULL_REQUEST_LIST_SELECT = pullRequestSelect(`LEFT(p.content, ${EXCERPT_LENGTH})`);
 
+    JOIN accounts ta ON ta.user_id = t.owner_id
 async function getPullRequest(prId) {
     const [rows] = await pool.query(`${PULL_REQUEST_SELECT} WHERE p.id = ?`, [prId]);
     return rows[0] || null;

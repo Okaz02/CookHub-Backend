@@ -10,6 +10,7 @@ async function listUsedNames(q, limit) {
         `SELECT i.name, COUNT(DISTINCT i.recipe_id) AS count
          FROM recipe_ingredients i
          JOIN recipes r ON r.recipe_id = i.recipe_id AND r.visibility = 'public'
+         JOIN accounts a ON a.user_id = r.owner_id AND a.is_active
          WHERE i.name LIKE ?
          GROUP BY i.name
          ORDER BY count DESC, i.name

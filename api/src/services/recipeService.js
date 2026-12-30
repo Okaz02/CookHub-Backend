@@ -42,8 +42,8 @@ function isMember(ownerId, collaboratorIds, viewerId) {
     return viewerId != null && (ownerId === viewerId || (collaboratorIds ?? []).includes(viewerId));
 }
 
-function canView(ownerId, collaboratorIds, visibility, viewerId) {
-    return visibility === 'public' || isMember(ownerId, collaboratorIds, viewerId);
+function canView(ownerId, collaboratorIds, isPublic, viewerId) {
+    return Boolean(isPublic) || isMember(ownerId, collaboratorIds, viewerId);
 }
 
 // push = edit, pull = view, admin = delete / change visibility / manage members.
@@ -53,7 +53,7 @@ function toPermissions(row, viewerId) {
     return {
         admin: viewerId != null && row.user_id === viewerId,
         push: isMember(row.user_id, row.editor_ids, viewerId),
-        pull: member || row.visibility === 'public',
+        pull: member || Boolean(row.is_public),
         member
     };
 }
@@ -77,7 +77,7 @@ async function requireMember(recipeId, viewerId, action) {
 
 function canViewParent(row, viewerId) {
     return row.parent_public_id != null
-        && canView(row.parent_owner_id, row.parent_collaborator_ids, row.parent_visibility, viewerId);
+        && canView(row.parent_owner_id, row.parent_collaborator_ids, row.parent_is_public, viewerId);
 }
 
 const FORK_MESSAGE_PREFIX = '元のレシピ: 「';
@@ -709,13 +709,13 @@ async function setCheckedRecipeStar(userId, recipeId, starred) {
 }
 
 function canViewProposedRecipe(row, viewerId) {
-    return canView(row.source_owner_id, row.source_collaborator_ids, row.source_visibility, viewerId)
+    return canView(row.source_owner_id, row.source_collaborator_ids, row.source_is_public, viewerId)
         || (row.status === 'open' && viewerId != null && row.target_owner_id === viewerId);
 }
 
 function toPullRequest(row, viewerId = null) {
     const canViewSource = canViewProposedRecipe(row, viewerId);
-    const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_visibility, viewerId);
+    const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_is_public, viewerId);
 
     return {
         id: row.id,

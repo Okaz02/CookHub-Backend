@@ -11,6 +11,7 @@ const recipeRow = (overrides) => ({
     parent_recipe_id: null,
     parent_public_id: null,
     visibility: 'public',
+    is_public: 1,
     base_commit: null,
     title: '肉じゃが',
     description: 'old',
