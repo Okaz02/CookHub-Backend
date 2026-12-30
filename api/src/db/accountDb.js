@@ -1,9 +1,14 @@
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
+const { uploadedImageOrNull } = require('../utils/imageUrl');
 
 const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
 const TOKEN_TOUCH_INTERVAL_HOURS = 1;
+
+function withoutExternalAvatar(row) {
+    return { ...row, avatar_url: uploadedImageOrNull(row.avatar_url) };
+}
 
 async function createAccount(username, email, passwordHash) {
     const userId = await withTransaction(async (connection) => {
@@ -25,7 +30,7 @@ async function getAccountById(userId) {
         `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.user_id = ?`,
         [userId]
     );
-    return rows[0] || null;
+    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
 }
 
 async function getAccountByUsername(username) {
@@ -33,7 +38,7 @@ async function getAccountByUsername(username) {
         `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.username = ?`,
         [username]
     );
-    return rows[0] || null;
+    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
 }
 
 async function getAccountCredentialsByUsername(username) {
@@ -44,7 +49,7 @@ async function getAccountCredentialsByUsername(username) {
          WHERE a.username = ?`,
         [username]
     );
-    return rows[0] || null;
+    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
 }
 
 async function insertAccessToken(userId, name, tokenHash, ttlDays) {
@@ -71,7 +76,7 @@ async function getAccountByTokenHash(tokenHash) {
          WHERE t.token_hash = ? AND t.expires_at > NOW()`,
         [tokenHash]
     );
-    return rows[0] || null;
+    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
 }
 
 async function touchAccessToken(tokenHash) {
@@ -147,7 +152,7 @@ async function searchAccounts(query, limit) {
          LIMIT ?`,
         [pattern, query, limit]
     );
-    return rows;
+    return rows.map(withoutExternalAvatar);
 }
 
 function toKitchen(row) {
@@ -208,7 +213,7 @@ async function listFollowing(userId) {
          LIMIT ?`,
         [userId, MAX_LISTED_CONNECTIONS]
     );
-    return rows;
+    return rows.map(withoutExternalAvatar);
 }
 
 async function listFollowers(userId) {
@@ -220,7 +225,7 @@ async function listFollowers(userId) {
          LIMIT ?`,
         [userId, MAX_LISTED_CONNECTIONS]
     );
-    return rows;
+    return rows.map(withoutExternalAvatar);
 }
 
 module.exports = {

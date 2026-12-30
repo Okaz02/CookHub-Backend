@@ -121,6 +121,35 @@ test('画像の URL', { skip }, async (t) => {
         assert.equal((await get(`/recipes/${target.id}`)).description, '良くした');
     });
 
+    await t.test('一覧・フィード・プロフィールにも、昔の外部 URL を出さない', async () => {
+        const recipe = (await put(owner, { title: '一覧の写真', visibility: 'public' })).body.data;
+        await saveExternalImagesAsBefore(owner, recipe);
+        await app.admin.query('UPDATE accounts SET avatar_url = ?', [EXTERNAL]);
+        await app.call('POST', '/users/owner/follow', { token: other.token });
+        const fork = await app.fork(other, recipe.id, { visibility: 'public' });
+        await put(other, { id: fork.id, description: '提案' });
+        const proposal = await app.propose(other, fork.id);
+        await app.call('POST', `/recipes/${proposal.id}/pull-request/comments`, { token: other.token, body: { body: 'どうぞ' } });
+        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other' } });
+        const search = `q=${encodeURIComponent('一覧の写真')}`;
+        for (const [path, user] of [
+            ['/recipes/home', other], ['/recipes/popular', other], ['/recipes/active', other], [`/recipes/search?${search}`, other],
+            ['/recipes/feed', other], ['/recipes/mine', owner], ['/recipes/shared', other], ['/recipes/pull-requests/mine', other],
+            ['/recipes/pull-requests/received', owner], [`/recipes/${recipe.id}`, owner], [`/recipes/${recipe.id}/family`, owner],
+            [`/recipes/${recipe.id}/collaborators`, owner], [`/recipes/${recipe.id}/pull-requests`, owner], [`/recipes/${proposal.id}/pull-request`, owner],
+            [`/recipes/${proposal.id}/pull-request/comments`, owner], ['/users?q=owner', owner], ['/users/me', owner], ['/users/owner', other],
+            ['/users/owner/recipes', other], ['/users/owner/followers', owner], ['/users/other/following', owner]
+        ]) {
+            const { status, body } = await app.call('GET', path, { token: user.token });
+            assert.equal(status, 200, path);
+            assert.ok(!JSON.stringify(body).includes(EXTERNAL), path);
+        }
+        const session = await app.call('GET', '/accounts/session', { token: owner.token });
+        const login = await app.call('POST', '/accounts/login', { body: { username: 'owner', password: 'password1' } });
+        const renamed = await app.call('PATCH', '/users/me', { token: owner.token, body: { bio: '料理' } });
+        assert.deepEqual([session.body.avatar_url, login.body.avatar_url, renamed.body.data.avatar_url], [null, null, null]);
+    });
+
     await t.test('外部 URL だけの違いは、提案できる変更に数えない', async () => {
         const target = (await put(owner, withSteps)).body.data;
         const fork = await app.fork(other, target.id, { visibility: 'public' });

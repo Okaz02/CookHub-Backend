@@ -87,7 +87,7 @@ function withoutHiddenParent(message, parentIsVisible) {
 }
 
 function toOwner(row) {
-    return { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null };
+    return { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) };
 }
 
 function toRecipe(row, viewerId = null) {
@@ -96,7 +96,7 @@ function toRecipe(row, viewerId = null) {
         id: row.public_id,
         title: row.title,
         description: row.description,
-        thumbnail: row.thumbnail,
+        thumbnail: uploadedImageOrNull(row.thumbnail),
         servings: row.servings,
         visibility: row.visibility,
         owner: toOwner(row),
@@ -469,8 +469,8 @@ function toEvent(row, viewerId) {
         feed_note: withoutHiddenParent(row.feed_note ?? null, parentIsVisible),
         commit: row.commit_hash,
         created_at: row.created_at,
-        actor: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
-        recipe: { id: row.public_id, title: row.title, thumbnail: row.thumbnail }
+        actor: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) },
+        recipe: { id: row.public_id, title: row.title, thumbnail: uploadedImageOrNull(row.thumbnail) }
     };
 }
 
@@ -572,7 +572,7 @@ function toCollaborator(row) {
     return {
         user_id: row.user_id,
         username: row.username,
-        avatar_url: row.avatar_url ?? null,
+        avatar_url: uploadedImageOrNull(row.avatar_url),
         role: row.role,
         created_at: row.created_at
     };
@@ -729,7 +729,7 @@ function toPullRequest(row, viewerId = null) {
         updated_at: row.updated_at,
         merged_at: row.merged_at,
         closed_at: row.closed_at,
-        proposer: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null },
+        proposer: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) },
         source_title: canViewSource ? row.source_title : null,
         target_title: canViewTarget ? row.target_title : null
     };
@@ -837,7 +837,7 @@ function toComment(row) {
         id: row.id,
         body: row.body,
         created_at: row.created_at,
-        author: { user_id: row.user_id, username: row.username, avatar_url: row.avatar_url ?? null }
+        author: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) }
     };
 }
 
