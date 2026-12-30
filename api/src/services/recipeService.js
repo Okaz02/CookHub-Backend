@@ -329,8 +329,7 @@ async function previewCheckedPort(recipeId, query, viewerId = null) {
     };
 }
 
-async function applyUpdate(userId, recipeId, payload, defaultMessage, eventKind = 'update') {
-    const existing = await recipeDb.getRecipeDetail(recipeId);
+async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, eventKind = 'update') {
     const { commit_message, ...recipe } = v.parse(updateRecipeSchema, {
         title: existing.title,
         description: existing.description,
@@ -352,11 +351,11 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
-    return applyUpdate(userId, recipeId, input, (recipe) => `レシピを更新: ${recipe.title}`);
+    return applyUpdate(userId, recipeId, existing, input, (recipe) => `レシピを更新: ${recipe.title}`);
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
-    await requireEditable(recipeId, userId, '復元');
+    const existing = await requireEditable(recipeId, userId, '復元');
     const { commit_message } = v.parse(commitMessageSchema, payload ?? {});
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
@@ -367,7 +366,8 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
 
     return applyUpdate(
-        userId, recipeId, { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
+        userId, recipeId, existing,
+        { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
         (recipe) => `以前の作り方に戻す: ${recipe.title}（${commitId.slice(0, 7)}）`,
         'restore'
     );
