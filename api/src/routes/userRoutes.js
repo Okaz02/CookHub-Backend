@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
+const rateLimit = require('../middleware/rateLimit');
 const validateParams = require('../middleware/validateParams');
 const { kitchenParamsSchema } = require('../schemas/accountSchemas');
 const {
@@ -13,6 +14,11 @@ const {
     removeKitchen
 } = require('../services/accountService');
 const { listRecipesOfUser, getUserPage, getOwnPage } = require('../services/recipeService');
+const { byAccountOrNetwork } = require('../utils/rateLimitKeys');
+
+const ONE_MINUTE = 60 * 1000;
+
+const userReadLimit = rateLimit({ name: 'user-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 
 const router = express.Router();
 
@@ -20,7 +26,7 @@ router.get('/', async (req, res) => {
     res.status(200).json(await searchUsers(req.query));
 });
 
-router.get('/me', requireAuth, async (req, res) => {
+router.get('/me', requireAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await getOwnPage(req.account.user_id));
 });
 
@@ -28,7 +34,7 @@ router.patch('/me', requireAuth, async (req, res) => {
     res.status(200).json(await updateProfile(req.account.user_id, req.body));
 });
 
-router.get('/me/kitchens', requireAuth, async (req, res) => {
+router.get('/me/kitchens', requireAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await listMyKitchens(req.account.user_id));
 });
 
@@ -44,19 +50,19 @@ router.delete('/me/kitchens/:kitchenId', validateParams(kitchenParamsSchema), re
     res.status(200).json(await removeKitchen(req.account.user_id, req.params.kitchenId));
 });
 
-router.get('/:username', optionalAuth, async (req, res) => {
+router.get('/:username', optionalAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await getUserPage(req.params.username, req.account?.user_id ?? null));
 });
 
-router.get('/:username/recipes', optionalAuth, async (req, res) => {
+router.get('/:username/recipes', optionalAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await listRecipesOfUser(req.params.username, req.account?.user_id ?? null, req.query));
 });
 
-router.get('/:username/followers', async (req, res) => {
+router.get('/:username/followers', optionalAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await listConnections(req.params.username, 'followers'));
 });
 
-router.get('/:username/following', async (req, res) => {
+router.get('/:username/following', optionalAuth, userReadLimit, async (req, res) => {
     res.status(200).json(await listConnections(req.params.username, 'following'));
 });
 

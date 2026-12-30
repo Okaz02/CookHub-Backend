@@ -2,12 +2,11 @@ const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
 const { registerAccount, loginAccount, logoutAccount } = require('../services/accountService');
-const { clientNetwork } = require('../utils/clientNetwork');
+const { byAccountOrNetwork, byNetwork } = require('../utils/rateLimitKeys');
 const { isWebClient, setSessionCookie, clearSessionCookie } = require('../utils/sessionCookie');
 
-const FIFTEEN_MINUTES = 15 * 60 * 1000;
-
-const byNetwork = (req) => `ip:${clientNetwork(req.ip)}`;
+const ONE_MINUTE = 60 * 1000;
+const FIFTEEN_MINUTES = 15 * ONE_MINUTE;
 
 const loginNetworkLimit = rateLimit({ name: 'login', windowMs: FIFTEEN_MINUTES, max: 10, key: byNetwork });
 
@@ -20,6 +19,8 @@ const loginAccountLimit = rateLimit({
 });
 
 const registerLimit = rateLimit({ name: 'register', windowMs: FIFTEEN_MINUTES, max: 5, key: byNetwork });
+
+const sessionReadLimit = rateLimit({ name: 'session-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 
 function respondWithSession(req, res, status, { token, ...account }) {
     if (isWebClient(req)) {
@@ -40,7 +41,7 @@ router.post('/login', loginNetworkLimit, loginAccountLimit, async (req, res) => 
     respondWithSession(req, res, 200, await loginAccount(req.body));
 });
 
-router.get('/session', requireAuth, async (req, res) => {
+router.get('/session', requireAuth, sessionReadLimit, async (req, res) => {
     res.status(200).json(req.account);
 });
 
