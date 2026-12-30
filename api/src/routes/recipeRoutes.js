@@ -48,44 +48,44 @@ router.get('/pull-requests/mine', requireAuth, respond(200, (req, userId) => ser
 router.get('/pull-requests/received', requireAuth, respond(200, (req, userId) => service.listPullRequestsReceived(userId)));
 
 router.get('/:id', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));
-router.get('/:id/edit', byId, requireAuth, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
-router.delete('/:id', byId, requireAuth, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
+router.get('/:id/edit', requireAuth, byId, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
+router.delete('/:id', requireAuth, byId, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
 
 router.get('/:id/commits', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId)));
 router.get('/:id/commits/:commitId', byCommit, optionalAuth, respond(200, (req, userId) => (
     service.getCheckedRecipeCommit(req.params.id, req.params.commitId, userId)
 )));
-router.post('/:id/commits/:commitId/restore', byCommit, requireAuth, respond(200, (req, userId) => (
+router.post('/:id/commits/:commitId/restore', requireAuth, byCommit, respond(200, (req, userId) => (
     service.restoreCheckedRecipe(userId, req.params.id, req.params.commitId, req.body)
 )));
 
 router.get('/:id/family', byId, optionalAuth, respond(200, (req, userId) => service.getCheckedRecipeFamily(req.params.id, userId)));
-router.post('/:id/star', byId, requireAuth, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, true)));
-router.delete('/:id/star', byId, requireAuth, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, false)));
+router.post('/:id/star', requireAuth, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, true)));
+router.delete('/:id/star', requireAuth, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, false)));
 
 router.get('/:id/collaborators', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedCollaborators(req.params.id, userId)));
-router.post('/:id/collaborators', byId, requireAuth, respond(201, (req, userId) => service.addCheckedCollaborator(userId, req.params.id, req.body)));
-router.patch('/:id/collaborators/:userId', byCollaborator, requireAuth, respond(200, (req, userId) => (
+router.post('/:id/collaborators', requireAuth, byId, respond(201, (req, userId) => service.addCheckedCollaborator(userId, req.params.id, req.body)));
+router.patch('/:id/collaborators/:userId', requireAuth, byCollaborator, respond(200, (req, userId) => (
     service.setCheckedCollaboratorRole(userId, req.params.id, req.params.userId, req.body)
 )));
-router.delete('/:id/collaborators/:userId', byCollaborator, requireAuth, respond(200, (req, userId) => (
+router.delete('/:id/collaborators/:userId', requireAuth, byCollaborator, respond(200, (req, userId) => (
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));
 
 router.get('/:id/port', byId, optionalAuth, respond(200, (req, userId) => service.previewCheckedPort(req.params.id, req.query, userId)));
-router.post('/:id/fork', byId, requireAuth, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
-router.post('/:id/issue/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
+router.post('/:id/fork', requireAuth, byId, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
+router.post('/:id/issue/create', requireAuth, byId, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
 
 router.get('/:id/pull-requests', byId, optionalAuth, respond(200, (req, userId) => service.listCheckedPullRequests(req.params.id, userId)));
-router.post('/:id/pull-request/create', byId, requireAuth, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
+router.post('/:id/pull-request/create', requireAuth, byId, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
 router.get('/:id/pull-request', byPullRequest, optionalAuth, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));
-router.post('/:id/pull-request/merge', byPullRequest, requireAuth, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
+router.post('/:id/pull-request/merge', requireAuth, byPullRequest, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
 router.get('/:id/pull-request/comments', byPullRequest, optionalAuth, respond(200, (req, userId) => (
     service.listCheckedComments(req.params.id, userId)
 )));
-router.post('/:id/pull-request/comments', byPullRequest, requireAuth, respond(201, (req, userId) => (
+router.post('/:id/pull-request/comments', requireAuth, byPullRequest, respond(201, (req, userId) => (
     service.createCheckedComment(userId, req.params.id, req.body)
 )));
-router.post('/:id/pull-request/close', byPullRequest, requireAuth, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
+router.post('/:id/pull-request/close', requireAuth, byPullRequest, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
 
 module.exports = router;

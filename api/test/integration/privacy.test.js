@@ -120,4 +120,34 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         assert.equal(own.thread.length, 2);
         assert.equal((await get(`/recipes/${target.id}`)).body.data.pull_requests[0].source_recipe_id, null);
     });
+
+    await t.test('ログインが要る操作は、レシピの有無を教えない', async () => {
+        const secret = await app.save(tanaka, { title: '非公開', visibility: 'private' });
+        const calls = [
+            ['GET', '/edit'], ['DELETE', ''], ['POST', `/commits/${'a'.repeat(32)}/restore`], ['POST', '/star'], ['DELETE', '/star'],
+            ['POST', '/collaborators'], ['PATCH', '/collaborators/1'], ['DELETE', '/collaborators/1'],
+            ['POST', '/fork'], ['POST', '/issue/create'], ['POST', '/pull-request/create']
+        ];
+        for (const [method, path] of calls) {
+            const existing = await app.call(method, `/recipes/${secret.id}${path}`);
+            const missing = await app.call(method, `/recipes/AAAAAAAAAAAA${path}`);
+            assert.deepEqual([existing.status, missing.status], [401, 401], `${method} ${path}`);
+        }
+    });
+
+    await t.test('見られない提案は、無い提案と同じ答えにする', async () => {
+        const target = await app.save(tanaka, { title: '共同', visibility: 'private' });
+        const fork = await app.fork(tanaka, target.id, {});
+        await app.save(tanaka, { id: fork.id, title: '共同', servings: 5 });
+        const proposal = await app.propose(tanaka, fork.id);
+        for (const [method, path, body] of [
+            ['GET', '/pull-request'], ['GET', '/pull-request/comments'], ['POST', '/pull-request/comments', { body: 'a' }],
+            ['POST', '/pull-request/close'], ['POST', '/pull-request/merge', { expected_head: 'a' }]
+        ]) {
+            const hidden = await app.call(method, `/recipes/${proposal.id}${path}`, { token: suzuki.token, body });
+            const missing = await app.call(method, `/recipes/999999${path}`, { token: suzuki.token, body });
+            assert.deepEqual([hidden.status, hidden.body], [missing.status, missing.body], `${method} ${path}`);
+            assert.equal(hidden.status, 404);
+        }
+    });
 });

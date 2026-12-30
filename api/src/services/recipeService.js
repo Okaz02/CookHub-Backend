@@ -150,10 +150,12 @@ const requireViewable = (recipeId, viewerId) => requireRecipe(recipeId, viewerId
 const requireEditable = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'push', action);
 const requireAdmin = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'admin', action);
 
+const PULL_REQUEST_NOT_FOUND = 'プルリクエストが見つかりません';
+
 async function requirePullRequest(prId) {
     const pullRequest = await recipeDb.getPullRequest(prId);
     if (!pullRequest) {
-        throw httpError(404, 'プルリクエストが見つかりません');
+        throw httpError(404, PULL_REQUEST_NOT_FOUND);
     }
     return pullRequest;
 }
@@ -781,7 +783,7 @@ async function requireViewablePullRequest(prId, viewerId) {
     const isTargetOwner = viewerId != null && target.user_id === viewerId;
     const isProposer = viewerId != null && pullRequest.user_id === viewerId;
     if (!isTargetOwner && !isProposer && !(toPermissions(target, viewerId).pull && toPermissions(source, viewerId).pull)) {
-        throw httpError(403, 'このプルリクエストを閲覧する権限がありません');
+        throw httpError(404, PULL_REQUEST_NOT_FOUND);
     }
     return { pullRequest, target, source, isTargetOwner, isProposer };
 }
@@ -858,7 +860,7 @@ async function createCheckedComment(userId, prId, payload = {}) {
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     const { commit_message, expected_head } = v.parse(mergeSchema, payload ?? {});
-    const pullRequest = await requirePullRequest(prId);
+    const { pullRequest } = await requireViewablePullRequest(prId, userId);
     await requireAdmin(pullRequest.target_recipe_id, userId, 'マージ');
     if (pullRequest.status !== 'open') {
         throw httpError(409, 'このプルリクエストは既に対応済みです');
@@ -886,7 +888,7 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
 }
 
 async function closeCheckedPullRequest(userId, prId) {
-    const pullRequest = await requirePullRequest(prId);
+    const { pullRequest } = await requireViewablePullRequest(prId, userId);
     if (pullRequest.target_owner_id !== userId && pullRequest.user_id !== userId) {
         throw httpError(403, 'このプルリクエストを見送る権限がありません');
     }
