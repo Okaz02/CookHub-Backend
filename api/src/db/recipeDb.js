@@ -15,7 +15,9 @@ const PARENT_COLUMNS = `
            pr.visibility AS parent_visibility,
            ${collaboratorIdsColumn('pr')} AS parent_collaborator_ids`;
 
-const RECIPE_SELECT = `
+const EXCERPT_LENGTH = 200;
+
+const recipeSelect = (description) => `
     SELECT r.recipe_id,
            r.public_id,
            r.parent_recipe_id,
@@ -25,7 +27,7 @@ const RECIPE_SELECT = `
            r.created_at,
            r.updated_at,
            rc.title,
-           rc.description,
+           ${description} AS description,
            rc.thumbnail,
            rc.servings,
            a.user_id,
@@ -41,6 +43,13 @@ const RECIPE_SELECT = `
     JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
     JOIN accounts a ON a.user_id = r.owner_id
     LEFT JOIN recipes pr ON pr.recipe_id = r.parent_recipe_id`;
+
+const RECIPE_SELECT = recipeSelect('rc.description');
+const RECIPE_LIST_SELECT = recipeSelect(`LEFT(rc.description, ${EXCERPT_LENGTH})`);
+
+const MAX_LISTED_RECIPES = 1000;
+const MAX_LISTED_PULL_REQUESTS = 100;
+const MAX_LISTED_COMMENTS = 200;
 
 const VISIBLE_TO = `(r.visibility = 'public' OR r.owner_id = ?
     OR EXISTS (SELECT 1 FROM recipe_collaborators vc WHERE vc.recipe_id = r.recipe_id AND vc.user_id = ?))`;
@@ -90,7 +99,7 @@ async function getRecipeDetail(recipeId) {
 
 async function listPopularRecipes(limit) {
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
+        `${RECIPE_LIST_SELECT}
          WHERE r.visibility = 'public'
          ORDER BY stars_count DESC, r.updated_at DESC
          LIMIT ?`,
@@ -125,7 +134,7 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     }
 
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
+        `${RECIPE_LIST_SELECT}
          WHERE ${conditions.join(' AND ')}
          ORDER BY stars_count DESC, r.updated_at DESC
          LIMIT ?`,
@@ -142,7 +151,7 @@ const RECENT_ACTIVITY = `(
 
 async function listActiveRecipes(days, limit) {
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
+        `${RECIPE_LIST_SELECT}
          WHERE r.visibility = 'public' AND ${RECENT_ACTIVITY} > 0
          ORDER BY ${RECENT_ACTIVITY} DESC, r.updated_at DESC
          LIMIT ?`,
@@ -184,20 +193,22 @@ async function recordEvent(connection, { recipeId, actorId, kind, message, feedN
 
 async function listRecipesByOwner(ownerId, viewerId) {
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
+        `${RECIPE_LIST_SELECT}
          WHERE r.owner_id = ? AND ${VISIBLE_TO}
-         ORDER BY r.updated_at DESC`,
-        [ownerId, ...visibleParams(viewerId)]
+         ORDER BY r.updated_at DESC
+         LIMIT ?`,
+        [ownerId, ...visibleParams(viewerId), MAX_LISTED_RECIPES]
     );
     return rows;
 }
 
 async function listRecipesSharedWith(userId) {
     const [rows] = await pool.query(
-        `${RECIPE_SELECT}
+        `${RECIPE_LIST_SELECT}
          JOIN recipe_collaborators m ON m.recipe_id = r.recipe_id AND m.user_id = ?
-         ORDER BY r.updated_at DESC`,
-        [userId]
+         ORDER BY r.updated_at DESC
+         LIMIT ?`,
+        [userId, MAX_LISTED_RECIPES]
     );
     return rows;
 }
@@ -207,7 +218,7 @@ async function listRecipesByParentIds(parentIds, limit) {
         return [];
     }
     const [rows] = await pool.query(
-        `${RECIPE_SELECT} WHERE r.parent_recipe_id IN (?) ORDER BY r.created_at LIMIT ?`,
+        `${RECIPE_LIST_SELECT} WHERE r.parent_recipe_id IN (?) ORDER BY r.created_at LIMIT ?`,
         [parentIds, limit]
     );
     return rows;
@@ -353,8 +364,9 @@ async function setRecipeStar(recipeId, userId, starred) {
     return { starred, stars_count: Number(rows[0].stars_count) };
 }
 
-const PULL_REQUEST_SELECT = `
-    SELECT p.*,
+const pullRequestSelect = (content) => `
+    SELECT p.id, p.target_recipe_id, p.source_recipe_id, p.user_id, p.title, ${content} AS content, p.status,
+           p.merged_commit_hash, p.created_at, p.updated_at, p.merged_at, p.closed_at,
            a.username,
            a.avatar_url,
            s.public_id AS source_public_id,
@@ -374,25 +386,42 @@ const PULL_REQUEST_SELECT = `
     JOIN recipes t ON t.recipe_id = p.target_recipe_id
     JOIN recipe_contents tc ON tc.recipe_id = p.target_recipe_id`;
 
+const PULL_REQUEST_SELECT = pullRequestSelect('p.content');
+const PULL_REQUEST_LIST_SELECT = pullRequestSelect(`LEFT(p.content, ${EXCERPT_LENGTH})`);
+
 async function getPullRequest(prId) {
     const [rows] = await pool.query(`${PULL_REQUEST_SELECT} WHERE p.id = ?`, [prId]);
     return rows[0] || null;
 }
 
 async function listPullRequestsByTarget(recipeId) {
-    const [rows] = await pool.query(`${PULL_REQUEST_SELECT} WHERE p.target_recipe_id = ? ORDER BY p.created_at DESC`, [recipeId]);
+    const [rows] = await pool.query(
+        `${PULL_REQUEST_LIST_SELECT} WHERE p.target_recipe_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        [recipeId, MAX_LISTED_PULL_REQUESTS]
+    );
     return rows;
 }
 
+async function countOpenPullRequests(recipeId) {
+    const [rows] = await pool.query(
+        "SELECT COUNT(*) AS open_count FROM recipe_pull_requests WHERE target_recipe_id = ? AND status = 'open'",
+        [recipeId]
+    );
+    return Number(rows[0].open_count);
+}
+
 async function listPullRequestsByUser(userId) {
-    const [rows] = await pool.query(`${PULL_REQUEST_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC`, [userId]);
+    const [rows] = await pool.query(
+        `${PULL_REQUEST_LIST_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        [userId, MAX_LISTED_PULL_REQUESTS]
+    );
     return rows;
 }
 
 async function listPullRequestsReceived(userId) {
     const [rows] = await pool.query(
-        `${PULL_REQUEST_SELECT} WHERE t.owner_id = ? ORDER BY p.status = 'open' DESC, p.created_at DESC`,
-        [userId]
+        `${PULL_REQUEST_LIST_SELECT} WHERE t.owner_id = ? ORDER BY p.status = 'open' DESC, p.created_at DESC, p.id DESC LIMIT ?`,
+        [userId, MAX_LISTED_PULL_REQUESTS]
     );
     return rows;
 }
@@ -464,8 +493,11 @@ const COMMENT_SELECT = `
     JOIN accounts a ON a.user_id = c.user_id`;
 
 async function listComments(pullRequestId) {
-    const [rows] = await pool.query(`${COMMENT_SELECT} WHERE c.pull_request_id = ? ORDER BY c.id`, [pullRequestId]);
-    return rows;
+    const [rows] = await pool.query(
+        `${COMMENT_SELECT} WHERE c.pull_request_id = ? ORDER BY c.id DESC LIMIT ?`,
+        [pullRequestId, MAX_LISTED_COMMENTS]
+    );
+    return rows.reverse();
 }
 
 async function createComment(pullRequestId, userId, body) {
@@ -501,6 +533,7 @@ module.exports = {
     setRecipeStar,
     getPullRequest,
     listPullRequestsByTarget,
+    countOpenPullRequests,
     listPullRequestsByUser,
     listPullRequestsReceived,
     createPullRequest,

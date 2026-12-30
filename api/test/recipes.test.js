@@ -43,6 +43,7 @@ mockModule('db/recipeDb.js', {
     getRecipeDetail: async () => ({ ...recipeRow(), ...content, latest_commit: commitRow }),
     isRecipeStarred: async () => false,
     listPullRequestsByTarget: async () => [],
+    countOpenPullRequests: async () => 0,
     listRecipesByParentIds: async (ids, limit) => {
         state.limits.push(limit);
         return ids.includes(1) ? state.forks.slice(0, limit) : [];

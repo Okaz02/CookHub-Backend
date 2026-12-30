@@ -97,25 +97,36 @@ async function updateProfileFields(userId, fields) {
     return getAccountById(userId);
 }
 
-async function getAccountStats(userId, viewerId = null) {
+async function listAccountStats(userIds, viewerId = null) {
+    if (userIds.length === 0) {
+        return new Map();
+    }
     const [rows] = await pool.query(
-        `SELECT
-            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NULL) AS recipes_count,
-            (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
+        `SELECT a.user_id,
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = a.user_id AND visibility = 'public' AND parent_recipe_id IS NULL) AS recipes_count,
+            (SELECT COUNT(*) FROM recipes WHERE owner_id = a.user_id AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
             (SELECT COUNT(*) FROM recipe_stars s JOIN recipes r ON r.recipe_id = s.recipe_id
-              WHERE r.owner_id = ? AND r.visibility = 'public') AS stars_received,
-            (SELECT COUNT(*) FROM account_follows WHERE followee_id = ?) AS followers_count,
-            (SELECT COUNT(*) FROM account_follows WHERE follower_id = ?) AS following_count,
-            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'merged') AS proposals_merged,
-            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'closed') AS proposals_closed,
-            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = ? AND status = 'open') AS proposals_open,
-            EXISTS (SELECT 1 FROM account_follows WHERE follower_id = ? AND followee_id = ?) AS followed_by_viewer`,
-        [userId, userId, userId, userId, userId, userId, userId, userId, viewerId ?? 0, userId]
+              WHERE r.owner_id = a.user_id AND r.visibility = 'public') AS stars_received,
+            (SELECT COUNT(*) FROM account_follows WHERE followee_id = a.user_id) AS followers_count,
+            (SELECT COUNT(*) FROM account_follows WHERE follower_id = a.user_id) AS following_count,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'merged') AS proposals_merged,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'closed') AS proposals_closed,
+            (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'open') AS proposals_open,
+            EXISTS (SELECT 1 FROM account_follows WHERE follower_id = ? AND followee_id = a.user_id) AS followed_by_viewer
+         FROM accounts a
+         WHERE a.user_id IN (?)`,
+        [viewerId ?? 0, userIds]
     );
-    const row = rows[0];
-    return Object.fromEntries(Object.entries(row).map(([key, value]) => (
-        [key, key === 'followed_by_viewer' ? Boolean(Number(value)) : Number(value)]
-    )));
+    return new Map(rows.map(({ user_id: userId, ...row }) => [
+        userId,
+        Object.fromEntries(Object.entries(row).map(([key, value]) => (
+            [key, key === 'followed_by_viewer' ? Boolean(Number(value)) : Number(value)]
+        )))
+    ]));
+}
+
+async function getAccountStats(userId, viewerId = null) {
+    return (await listAccountStats([userId], viewerId)).get(userId);
 }
 
 async function setFollow(followerId, followeeId, following) {
@@ -154,6 +165,11 @@ async function listKitchens(userId) {
     return rows.map(toKitchen);
 }
 
+async function countKitchens(userId) {
+    const [rows] = await pool.query('SELECT COUNT(*) AS kitchen_count FROM account_kitchens WHERE user_id = ?', [userId]);
+    return Number(rows[0].kitchen_count);
+}
+
 async function createKitchen(userId, { name, servings, tools }) {
     const [result] = await pool.query(
         'INSERT INTO account_kitchens (user_id, name, servings, tools) VALUES (?, ?, ?, ?)',
@@ -181,13 +197,16 @@ async function deleteKitchen(userId, kitchenId) {
     return result.affectedRows > 0;
 }
 
+const MAX_LISTED_CONNECTIONS = 1000;
+
 async function listFollowing(userId) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
          WHERE f.follower_id = ? AND a.is_active
-         ORDER BY f.created_at DESC`,
-        [userId]
+         ORDER BY f.created_at DESC
+         LIMIT ?`,
+        [userId, MAX_LISTED_CONNECTIONS]
     );
     return rows;
 }
@@ -197,8 +216,9 @@ async function listFollowers(userId) {
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.follower_id
          WHERE f.followee_id = ? AND a.is_active
-         ORDER BY f.created_at DESC`,
-        [userId]
+         ORDER BY f.created_at DESC
+         LIMIT ?`,
+        [userId, MAX_LISTED_CONNECTIONS]
     );
     return rows;
 }
@@ -207,11 +227,13 @@ module.exports = {
     createAccount,
     getAccountById,
     updateProfileFields,
+    listAccountStats,
     getAccountStats,
     setFollow,
     listFollowing,
     listFollowers,
     listKitchens,
+    countKitchens,
     createKitchen,
     updateKitchen,
     deleteKitchen,

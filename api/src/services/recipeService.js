@@ -211,10 +211,11 @@ function mostLikedPerOtherServings(nodes, current) {
 // Everything the recipe screen shows, so it needs a single request.
 async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
-    const [detail, family, pullRequestRows, commitRows] = await Promise.all([
+    const [detail, family, pullRequestRows, openPullRequestsCount, commitRows] = await Promise.all([
         getRecipeDetail(recipeId, viewerId),
         buildVisibleFamily(current, viewerId),
         recipeDb.listPullRequestsByTarget(recipeId),
+        recipeDb.countOpenPullRequests(recipeId),
         recipeContentDb.listCommits(recipeId, LIST_LIMIT)
     ]);
     const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
@@ -230,7 +231,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
             )),
             serving_variants: mostLikedPerOtherServings(family.nodes, detail),
             pull_requests: pullRequests,
-            open_pull_requests_count: pullRequests.filter((pullRequest) => pullRequest.status === 'open').length,
+            open_pull_requests_count: openPullRequestsCount,
             recent_commits: commitRows.slice(0, RECENT_COMMITS_COUNT).map((row) => toCommit(row, canViewParent(current, viewerId))),
             commits_count: commitRows.length
         }
@@ -735,7 +736,7 @@ function toPullRequest(row, viewerId = null) {
 
 async function withProposerStats(pullRequests) {
     const ids = [...new Set(pullRequests.map((pr) => pr.proposer.user_id))];
-    const stats = new Map(await Promise.all(ids.map(async (id) => [id, await accountDb.getAccountStats(id)])));
+    const stats = await accountDb.listAccountStats(ids);
     return pullRequests.map((pr) => ({ ...pr, proposer: { ...pr.proposer, stats: stats.get(pr.proposer.user_id) } }));
 }
 

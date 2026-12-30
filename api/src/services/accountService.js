@@ -17,17 +17,18 @@ const {
     listFollowers,
     searchAccounts,
     listKitchens,
+    countKitchens,
     createKitchen,
     updateKitchen,
     deleteKitchen
 } = require('../db/accountDb');
-const setupTagDb = require('../db/setupTagDb');
 const { registerSchema, loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
 const { userSearchSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 10;
+const MAX_KITCHENS = 100;
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), BCRYPT_ROUNDS);
 
 function generateAccessToken() {
@@ -145,8 +146,10 @@ async function listMyKitchens(userId) {
 
 async function addKitchen(userId, payload) {
     const kitchen = v.parse(kitchenSchema, payload ?? {});
+    if (await countKitchens(userId) >= MAX_KITCHENS) {
+        throw httpError(409, `キッチンは${MAX_KITCHENS}件まで登録できます`);
+    }
     const created = await createKitchen(userId, kitchen);
-    await setupTagDb.registerSetupTags(kitchen);
     return { ok: true, data: created };
 }
 
@@ -156,7 +159,6 @@ async function editKitchen(userId, kitchenId, payload) {
     if (!updated) {
         throw httpError(404, 'キッチンが見つかりません');
     }
-    await setupTagDb.registerSetupTags(kitchen);
     return { ok: true, data: updated };
 }
 
