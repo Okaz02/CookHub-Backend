@@ -1,0 +1,67 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mockModule, startApp } = require('./helpers');
+
+const OWNER_TOKEN = 'a'.repeat(40);
+const RECIPE_ID = 'AAAAAAAAAAAA';
+
+const recipeRow = (overrides) => ({
+    recipe_id: 1,
+    public_id: RECIPE_ID,
+    parent_recipe_id: null,
+    parent_public_id: null,
+    visibility: 'public',
+    base_commit: null,
+    title: '肉じゃが',
+    description: 'old',
+    thumbnail: null,
+    servings: 2,
+    user_id: 10,
+    username: 'tanaka',
+    avatar_url: null,
+    stars_count: 0,
+    collaborator_ids: null,
+    editor_ids: null,
+    ...overrides
+});
+
+const commitRow = { commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'tanaka@example.com', date: '2026-01-01' };
+const content = { title: '肉じゃが', description: 'old', thumbnail: null, servings: 2, tools: [], ingredients: [], steps: [] };
+
+const state = { updates: [] };
+
+mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
+mockModule('db/setupTagDb.js', { registerSetupTags: async () => {} });
+mockModule('db/recipeContentDb.js', {
+    listCommits: async () => [commitRow],
+    readContent: async () => content,
+    listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { tools: [] }]))
+});
+mockModule('db/recipeDb.js', {
+    getRecipeIdByPublicId: async (id) => (id === RECIPE_ID ? 1 : null),
+    getRecipeRow: async () => recipeRow(),
+    getRecipeDetail: async () => ({ ...recipeRow(), ...content, latest_commit: commitRow }),
+    isRecipeStarred: async () => false,
+    listPullRequestsByTarget: async () => [],
+    listRecipesByParentIds: async () => [],
+    updateRecipe: async (recipeId, userId, changes, message) => {
+        state.updates.push({ changes, message });
+        return { commit: 'h' };
+    }
+});
+mockModule('services/accountService.js', {
+    getAccountBySession: async () => ({ user_id: 10, username: 'tanaka' })
+});
+
+let app;
+test.before(async () => {
+    app = await startApp();
+});
+test.after(() => app.close());
+
+test('保存では変わった列だけを書き込む', async () => {
+    const body = { id: RECIPE_ID, title: '肉じゃが', description: 'new', thumbnail: null, servings: 2, visibility: 'public', commit_message: '' };
+    const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body });
+    assert.equal(res.status, 200);
+    assert.deepEqual(state.updates.at(-1), { changes: { description: 'new' }, message: 'レシピを更新: 肉じゃが' });
+});

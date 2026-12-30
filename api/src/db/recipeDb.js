@@ -190,7 +190,7 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message, 
             'INSERT INTO recipes (public_id, owner_id, visibility) VALUES (?, ?, ?)',
             [generatePublicId(), ownerId, visibility]
         );
-        await content.writeContent(connection, result.insertId, recipeContent);
+        await content.createContent(connection, result.insertId, recipeContent);
         return result.insertId;
     }, (connection, id, created) => recordEvent(connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }));
     return { recipeId, commit };
@@ -230,7 +230,7 @@ async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent },
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
             [visibility ?? null, recipeId]
         );
-        await content.writeContent(connection, recipeId, recipeContent);
+        await content.updateContent(connection, recipeId, recipeContent);
     }, async (connection, result, updated) => {
         if (updated) {
             await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });

@@ -120,14 +120,28 @@ async function writeTools(connection, recipeId, values) {
     }
 }
 
-// Omitted list fields keep their current rows.
-async function writeContent(connection, recipeId, content) {
+async function createContent(connection, recipeId, content) {
     await connection.query(
         `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
-         VALUES (?, ${INFO_COLUMNS.map(() => '?').join(', ')})
-         ON DUPLICATE KEY UPDATE ${INFO_COLUMNS.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
+         VALUES (?, ${INFO_COLUMNS.map(() => '?').join(', ')})`,
         [recipeId, ...INFO_COLUMNS.map((column) => content[column] ?? null)]
     );
+    await writeLists(connection, recipeId, content);
+}
+
+async function updateContent(connection, recipeId, content) {
+    const columns = INFO_COLUMNS.filter((column) => content[column] !== undefined);
+    if (columns.length > 0) {
+        await connection.query(
+            `UPDATE recipe_contents SET ${columns.map((column) => `${column} = ?`).join(', ')} WHERE recipe_id = ?`,
+            [...columns.map((column) => content[column]), recipeId]
+        );
+    }
+    await writeLists(connection, recipeId, content);
+}
+
+// Omitted list fields keep their current rows.
+async function writeLists(connection, recipeId, content) {
     if (content.tools) {
         await writeTools(connection, recipeId, content.tools);
     }
@@ -402,7 +416,8 @@ async function headCommit(executor = pool) {
 module.exports = {
     readContent,
     listToolsByRecipeIds,
-    writeContent,
+    createContent,
+    updateContent,
     writeIngredients,
     copyContent,
     deleteContent,

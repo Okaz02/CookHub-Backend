@@ -337,9 +337,10 @@ async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, 
         servings: existing.servings,
         ...payload
     });
+    const changes = Object.fromEntries(Object.entries(recipe).filter(([key, value]) => value !== existing[key]));
     // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
     const { commit } = await recipeDb.updateRecipe(
-        recipeId, userId, recipe, commit_message || defaultMessage(recipe), eventKind, commit_message || null
+        recipeId, userId, changes, commit_message || defaultMessage(recipe), eventKind, commit_message || null
     );
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getRecipeDetail(recipeId, userId) };
