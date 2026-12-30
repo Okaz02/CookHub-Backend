@@ -46,6 +46,11 @@ function summarizeIssues(issues) {
         .join('\n');
 }
 
+const MESSAGE_BY_STATUS = {
+    413: '送った内容が大きすぎます',
+    415: 'この形式の内容は受け取れません'
+};
+
 app.use((error, req, res, next) => {
     if (v.isValiError(error)) {
         // error is shown to people as is, so it stays in Japanese; issues says what exactly was wrong.
@@ -59,7 +64,8 @@ app.use((error, req, res, next) => {
         res.status(status).json({ error: 'サーバーでエラーが発生しました' });
         return;
     }
-    res.status(status).json({ error: error.message, ...(error.details ?? {}) });
+    const message = error.isForPeople ? error.message : MESSAGE_BY_STATUS[status] ?? '送った内容を読み取れませんでした';
+    res.status(status).json({ error: message, ...(error.details ?? {}) });
 });
 
 module.exports = app;
