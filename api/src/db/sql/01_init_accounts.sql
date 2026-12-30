@@ -65,3 +65,12 @@ CREATE TABLE rate_limit_hits (
     KEY idx_rate_limit_hits_bucket (bucket_key, window_start),
     KEY idx_rate_limit_hits_expires_at (expires_at)
 );
+
+CREATE TABLE uploads (
+    object_key VARCHAR(100) NOT NULL,
+    user_id    INT          NOT NULL,
+    bytes      INT          NOT NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (object_key),
+    KEY idx_uploads_user_id (user_id)
+);

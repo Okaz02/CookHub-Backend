@@ -38,6 +38,7 @@ const config = {
     tokenTtlDays,
     storage: storage(process.env),
     uploadMaxBytes: positiveInteger(process.env.UPLOAD_MAX_BYTES, 5 * 1024 * 1024),
+    uploadAccountBytes: positiveInteger(process.env.UPLOAD_ACCOUNT_BYTES, 2 * 1024 * 1024 * 1024),
     tokenTtlMs: tokenTtlDays * 24 * 60 * 60 * 1000,
     corsOrigins: list(process.env.CORS_ORIGINS),
     trustProxy: trustProxy(process.env.TRUST_PROXY),

@@ -7,6 +7,7 @@ REPLACE INTO dolt_ignore (pattern, ignored) VALUES
     ('account_kitchens', true),
     ('auth_tokens', true),
     ('rate_limit_hits', true),
+    ('uploads', true),
     ('recipes', true),
     ('recipe_collaborators', true),
     ('recipe_stars', true),

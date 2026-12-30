@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const { putObject } = require('../clients/objectStorage');
+const { insertUpload, deleteUpload, sumUploadedBytes } = require('../db/uploadDb');
+const config = require('../config');
 const { httpError } = require('../utils/httpError');
 
 // Detect the format from magic bytes; the client-supplied Content-Type is not trusted.
@@ -19,9 +21,18 @@ async function uploadImage(userId, body) {
         throw httpError(415, 'JPEG / PNG / GIF / WebP の画像を選んでください');
     }
 
-    const key = `images/${userId}/${crypto.randomUUID()}.${format.ext}`;
-    const url = await putObject(key, body, format.type);
-    return { ok: true, data: { url } };
+    const yearAndMonth = new Date().toISOString().slice(0, 7).replace('-', '');
+    const key = `images/${yearAndMonth}/${crypto.randomUUID()}.${format.ext}`;
+    await insertUpload(key, userId, body.length);
+    try {
+        if (await sumUploadedBytes(userId) > config.uploadAccountBytes) {
+            throw httpError(409, '保存できる画像の合計を超えています');
+        }
+        return { ok: true, data: { url: await putObject(key, body, format.type) } };
+    } catch (error) {
+        await deleteUpload(key);
+        throw error;
+    }
 }
 
 module.exports = { uploadImage };

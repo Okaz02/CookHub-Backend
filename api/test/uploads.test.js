@@ -9,6 +9,7 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const storing = { now: 0, most: 0, keys: [] };
 
 mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
+mockModule('db/uploadDb.js', { insertUpload: async () => {}, deleteUpload: async () => {}, sumUploadedBytes: async () => 0 });
 mockModule('services/accountService.js', {
     getAccountBySession: async (token) => ({ user_id: Number.parseInt(token.slice(0, 2), 10), username: 'u' })
 });

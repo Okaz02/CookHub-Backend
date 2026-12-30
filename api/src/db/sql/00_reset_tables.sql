@@ -20,4 +20,5 @@ DROP TABLE IF EXISTS recipe_tools;
 DROP TABLE IF EXISTS recipe_contents;
 DROP TABLE IF EXISTS recipe_environment;
 DROP TABLE IF EXISTS recipes;
+DROP TABLE IF EXISTS uploads;
 DROP TABLE IF EXISTS accounts;
