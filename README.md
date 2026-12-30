@@ -296,6 +296,8 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | 提案・コメント・Issue の作成、共同編集者の追加 | 1時間あたり、ユーザーごとに合わせて120回 |
 | レシピの詳細・家系図・履歴・換算・提案・コメント・共同編集者の読み取り | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `recipes/search` | 1分あたり60回（ログイン中はユーザーごと、未ログインはIPごと） |
+| `recipes/setup-tags`・`recipes/ingredients` | 1分あたり、合わせて120回（ログイン中はユーザーごと、未ログインはIPごと） |
+| `users?q=` | 1分あたり120回（ログイン中はユーザーごと、未ログインはIPごと） |
 | ホーム・人気・活発・フィード・自分のレシピ・共有・自分の提案の一覧、`recipes/:id/edit` | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `users/me`・`users/me/kitchens`・`users/:username` 以下の読み取り | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `accounts/session` | 1分あたり、ユーザーごとに60回 |
@@ -344,7 +346,7 @@ IPv6 は /64 を1つのIPとして数える。
 | GET | `/api/accounts/session` | 必須 | なし | ログイン状態の確認 |
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
 | PATCH | `/api/users/me` | 必須 | 必須 `avatar_url` | アイコン画像の変更 |
-| GET | `/api/users?q=&limit=` | 不要 | なし | ユーザー名で検索 |
+| GET | `/api/users?q=&limit=` | 任意 | なし | ユーザー名で検索 |
 | GET | `/api/users/me/kitchens` | 必須 | なし | 自分のマイキッチン一覧 |
 | POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録 |
 | PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |

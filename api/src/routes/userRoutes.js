@@ -19,10 +19,11 @@ const { byAccountOrNetwork } = require('../utils/rateLimitKeys');
 const ONE_MINUTE = 60 * 1000;
 
 const userReadLimit = rateLimit({ name: 'user-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
+const userSearchLimit = rateLimit({ name: 'user-search', windowMs: ONE_MINUTE, max: 120, key: byAccountOrNetwork });
 
 const router = express.Router();
 
-router.get('/', async (req, res) => {
+router.get('/', optionalAuth, userSearchLimit, async (req, res) => {
     res.status(200).json(await searchUsers(req.query));
 });
 

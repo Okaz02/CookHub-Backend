@@ -5,7 +5,7 @@ const { skip, startIntegrationApp } = require('./helpers');
 
 const MINUTE = 60 * 1000;
 
-test('一覧とプロフィールの読み取りの上限', { skip }, async (t) => {
+test('一覧・プロフィール・候補の読み取りの上限', { skip }, async (t) => {
     process.env.TRUST_PROXY = '1';
     const app = await startIntegrationApp();
     t.after(() => app.close());
@@ -42,7 +42,9 @@ test('一覧とプロフィールの読み取りの上限', { skip }, async (t) 
             open: ['/users/owner', '/users/owner/recipes', '/users/owner/followers', '/users/owner/following'],
             signedIn: ['/users/me', '/users/me/kitchens']
         },
-        { name: 'session-read', max: 60, open: [], signedIn: ['/accounts/session'] }
+        { name: 'session-read', max: 60, open: [], signedIn: ['/accounts/session'] },
+        { name: 'recipe-suggest', max: 120, open: ['/recipes/setup-tags?q=a', '/recipes/ingredients?q=a'], signedIn: [] },
+        { name: 'user-search', max: 120, open: ['/users?q=own'], signedIn: [] }
     ];
 
     for (const { name, max, open, signedIn } of limits) {
