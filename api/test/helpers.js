@@ -33,7 +33,7 @@ async function startApp() {
         return { status: res.status, body: await res.json() };
     }
 
-    return { call, close: () => new Promise((resolve) => server.close(resolve)) };
+    return { url: base, call, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 module.exports = { mockModule, loadModule, startApp };
