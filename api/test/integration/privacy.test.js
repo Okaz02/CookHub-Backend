@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { skip, startIntegrationApp } = require('./helpers');
 
+const nextSecond = () => new Promise((resolve) => { setTimeout(resolve, 1100); });
+
 test('非公開のレシピの情報', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
@@ -89,5 +91,33 @@ test('非公開のレシピの情報', { skip }, async (t) => {
             assert.ok(!JSON.stringify((await get(page, sato)).body).includes('秘密の'), page);
         }
         assert.equal((await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data.before.description, '秘密の説明');
+    });
+
+    await t.test('提案が終わったあとの非公開アレンジの変更は、相手に見せない', async () => {
+        const target = await app.save(tanaka, { title: '元' });
+        const fork = await app.fork(sato, target.id, {});
+        await app.save(sato, { id: fork.id, title: '提案中の名前', servings: 3 });
+        await nextSecond();
+        const proposal = await app.propose(sato, fork.id);
+        await nextSecond();
+        await app.save(sato, { id: fork.id, title: '提案中の名前', servings: 4, commit_message: '相談して4人分に' });
+        const open = (await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data;
+        assert.equal(open.source_title, '提案中の名前');
+        assert.deepEqual(open.thread.map((entry) => entry.commit.message), ['相談して4人分に']);
+
+        await app.call('POST', `/recipes/${proposal.id}/pull-request/close`, { token: tanaka.token });
+        await nextSecond();
+        await app.save(sato, { id: fork.id, title: '見送り後の名前', commit_message: '見送り後の変更' });
+
+        for (const page of [`/recipes/${proposal.id}/pull-request`, `/recipes/${proposal.id}/pull-request/comments`, `/recipes/${target.id}`, '/users/me']) {
+            assert.ok(!JSON.stringify((await get(page, tanaka)).body).includes('見送り後の'), page);
+        }
+        const closed = (await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data;
+        assert.deepEqual(closed.thread.map((entry) => entry.commit.message), ['相談して4人分に']);
+        assert.deepEqual([closed.source_title, closed.source_head], [null, null]);
+        const own = (await get(`/recipes/${proposal.id}/pull-request`, sato)).body.data;
+        assert.equal(own.source_title, '見送り後の名前');
+        assert.equal(own.thread.length, 2);
+        assert.equal((await get(`/recipes/${target.id}`)).body.data.pull_requests[0].source_recipe_id, null);
     });
 });

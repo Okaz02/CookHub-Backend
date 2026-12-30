@@ -700,15 +700,19 @@ async function setCheckedRecipeStar(userId, recipeId, starred) {
     return { ok: true, data: await recipeDb.setRecipeStar(recipeId, userId, starred) };
 }
 
+function canViewProposedRecipe(row, viewerId) {
+    return canView(row.source_owner_id, row.source_collaborator_ids, row.source_visibility, viewerId)
+        || (row.status === 'open' && viewerId != null && row.target_owner_id === viewerId);
+}
+
 function toPullRequest(row, viewerId = null) {
-    const canViewSource = canView(row.source_owner_id, row.source_collaborator_ids, row.source_visibility, viewerId)
-        || row.target_owner_id === viewerId;
+    const canViewSource = canViewProposedRecipe(row, viewerId);
     const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_visibility, viewerId);
 
     return {
         id: row.id,
         target_recipe_id: row.target_public_id,
-        source_recipe_id: row.source_public_id,
+        source_recipe_id: canViewSource ? row.source_public_id : null,
         title: row.title,
         content: row.content,
         status: row.status,
@@ -800,8 +804,8 @@ async function getCheckedPullRequest(prId, viewerId = null) {
             ...proposal,
             before,
             changes: toChangeSections(changes),
-            nutrition: before && numbers.proposalNumbers(before, changes),
-            source_head: sourceCommits[0]?.commit_hash ?? null,
+            nutrition: numbers.proposalNumbers(before, changes),
+            source_head: canViewProposedRecipe(pullRequest, viewerId) ? sourceCommits[0]?.commit_hash ?? null : null,
             thread,
             permissions: {
                 merge: isOpen && isTargetOwner,
@@ -829,10 +833,13 @@ async function buildProposalThread(pullRequest, source, viewerId) {
         recipeContentDb.listCommits(source.recipe_id, LIST_LIMIT)
     ]);
     const sentAt = new Date(pullRequest.created_at).getTime();
+    const visibleUntil = canViewProposedRecipe(pullRequest, viewerId)
+        ? Infinity
+        : new Date(pullRequest.merged_at ?? pullRequest.closed_at).getTime();
     const entries = [
         ...commentRows.map((row) => ({ kind: 'comment', occurred_at: row.created_at, comment: toComment(row) })),
         ...commitRows
-            .filter((row) => new Date(row.date).getTime() > sentAt)
+            .filter((row) => new Date(row.date).getTime() > sentAt && new Date(row.date).getTime() <= visibleUntil)
             .map((row) => ({ kind: 'update', occurred_at: row.date, commit: toCommit(row, canViewParent(source, viewerId)) }))
     ];
     return entries.sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
