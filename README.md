@@ -368,7 +368,7 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/recipes/:id/star` | 必須 | なし | いいね |
 | DELETE | `/api/recipes/:id/star` | 必須 | なし | いいねの取り消し |
 | GET | `/api/recipes/:id/collaborators` | 任意 | なし | オーナーと共同編集者の一覧（メンバーのみ） |
-| POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` | 共同編集者を追加（オーナーのみ） |
+| POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` `role` | 共同編集者を追加（オーナーのみ） |
 | DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
 | GET | `/api/recipes/:id/port` | 任意 | 任意 `servings` `grams` | 人数・単位を換算した材料（作らずに確かめる） |
 | POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
@@ -802,11 +802,11 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### POST /api/recipes/:id/collaborators
 
-必要なもの: **オーナーのトークン** ＋ **ボディ** `{ "username": "sato" }`。
-追加された人はそのレシピを閲覧・編集できるようになる（`private` でも見える）。
+必要なもの: **オーナーのトークン** ＋ **ボディ** `{ "username": "sato", "role": "viewer" }`。
+`role` は `viewer`（閲覧だけ）か `editor`（閲覧と編集）。どちらも `private` のレシピが見えるようになる。
 
-- `201`: `{ "ok": true, "data": { "user_id", "username", "avatar_url", "created_at" } }`
-- `400`: `username` が無い / オーナー本人を指定した
+- `201`: `{ "ok": true, "data": { "user_id", "username", "avatar_url", "role", "created_at" } }`
+- `400`: `username` か `role` が無い / `role` が `viewer` でも `editor` でもない / オーナー本人を指定した
 - `403`: 自分のレシピではない
 - `404`: レシピ、またはそのユーザー名のアカウントが無い（無効化されたアカウントを含む）
 - `409`: 既に共同編集者になっている / 既に100人いる

@@ -205,7 +205,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         const recipe = await app.save(tanaka, {});
         await app.register('left');
         await app.admin.query("UPDATE accounts SET is_active = FALSE WHERE username = 'left'");
-        const add = (username) => app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: tanaka.token, body: { username } });
+        const add = (username) => app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: tanaka.token, body: { username, role: 'editor' } });
         assert.deepEqual([(await add('left')).status, (await add('nobody')).status], [404, 404]);
     });
 });

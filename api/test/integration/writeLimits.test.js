@@ -53,7 +53,7 @@ test('書き込みの上限', { skip }, async (t) => {
             ['POST', `/recipes/${proposal.id}/pull-request/comments`, { body: '超過' }],
             ['POST', `/recipes/${fork.id}/pull-request/create`, { title: '超過' }],
             ['POST', `/recipes/${recipe.id}/issue/create`, { title: '超過' }],
-            ['POST', `/recipes/${fork.id}/collaborators`, { username: 'owner' }]
+            ['POST', `/recipes/${fork.id}/collaborators`, { username: 'owner', role: 'editor' }]
         ]);
         assert.deepEqual(statuses, [201, 429, 429, 429, 429]);
     });
@@ -72,8 +72,8 @@ test('書き込みの上限', { skip }, async (t) => {
             ['PUT', '/recipes', { title: '1001件目' }],
             ['POST', `/recipes/${recipe.id}/fork`, {}],
             ['PUT', '/recipes', { id: own.id, title: '編集はできる' }],
-            ['POST', `/recipes/${own.id}/collaborators`, { username: 'owner' }],
-            ['POST', `/recipes/${own.id}/collaborators`, { username: 'other' }]
+            ['POST', `/recipes/${own.id}/collaborators`, { username: 'owner', role: 'editor' }],
+            ['POST', `/recipes/${own.id}/collaborators`, { username: 'other', role: 'editor' }]
         ]), [200, 409, 409, 200, 201, 409]);
     });
 });

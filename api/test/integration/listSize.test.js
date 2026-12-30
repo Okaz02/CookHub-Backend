@@ -20,7 +20,7 @@ test('一覧の大きさ', { skip }, async (t) => {
     };
 
     await t.test('一覧には説明の先頭だけを載せ、詳細には全部を載せる', async () => {
-        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other' } });
+        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other', role: 'editor' } });
         const home = await get('/recipes/home');
         const lists = [
             home.active_recipes, home.popular_recipes, await get('/recipes/popular'), await get('/recipes/active'),

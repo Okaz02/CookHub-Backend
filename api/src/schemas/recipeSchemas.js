@@ -227,7 +227,7 @@ const collaboratorRole = v.picklist(['editor', 'viewer']);
 
 const collaboratorSchema = v.object({
     username: requiredText(255),
-    role: v.optional(collaboratorRole, 'editor')
+    role: collaboratorRole
 });
 
 const collaboratorRoleSchema = v.object({

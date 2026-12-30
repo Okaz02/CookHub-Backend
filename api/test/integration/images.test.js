@@ -130,7 +130,7 @@ test('画像の URL', { skip }, async (t) => {
         await put(other, { id: fork.id, description: '提案' });
         const proposal = await app.propose(other, fork.id);
         await app.call('POST', `/recipes/${proposal.id}/pull-request/comments`, { token: other.token, body: { body: 'どうぞ' } });
-        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other' } });
+        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other', role: 'editor' } });
         const search = `q=${encodeURIComponent('一覧の写真')}`;
         for (const [path, user] of [
             ['/recipes/home', other], ['/recipes/popular', other], ['/recipes/active', other], [`/recipes/search?${search}`, other],

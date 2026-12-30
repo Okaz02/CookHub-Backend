@@ -66,7 +66,7 @@ test('ランキングと検索', { skip }, async (t) => {
         assert.deepEqual(await titles(search({ tools: '鍋' })), ['静かな煮物']);
         assert.deepEqual(await titles(search({ q: '煮物', servings: 4 })), ['人気の煮物']);
         assert.deepEqual(await titles(search({ q: '100%' })), []);
-        await app.call('POST', `/recipes/${secret.id}/collaborators`, { token: owner.token, body: { username: 'member' } });
+        await app.call('POST', `/recipes/${secret.id}/collaborators`, { token: owner.token, body: { username: 'member', role: 'editor' } });
         assert.ok((await titles(search({ q: '秘密' }), member)).includes('秘密の煮物'));
     });
 

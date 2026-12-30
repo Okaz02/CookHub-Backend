@@ -10,7 +10,7 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
     const setActive = (active) => app.admin.query('UPDATE accounts SET is_active = ? WHERE username = ?', [active, 'leaver']);
     const saved = await app.save(leaver, { title: '去った人の煮物' });
     await app.save(leaver, { title: '器具と材料', tools: ['去った人の鍋'], ingredients: [{ name: '去った人の芋', amount: '1個' }] });
-    await app.call('POST', `/recipes/${saved.id}/collaborators`, { token: leaver.token, body: { username: 'member' } });
+    await app.call('POST', `/recipes/${saved.id}/collaborators`, { token: leaver.token, body: { username: 'member', role: 'editor' } });
     const fork = await app.fork(reader, saved.id, { title: '残る煮物', visibility: 'public' });
     await app.save(reader, { id: fork.id, title: '残る煮物', servings: 3 });
     const proposal = await app.propose(reader, fork.id);
