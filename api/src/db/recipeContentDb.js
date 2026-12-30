@@ -1,5 +1,6 @@
 const crypto = require('crypto');
-const { pool, createDedicatedConnection, databaseName } = require('./pool');
+const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
+const { lockRecipes } = require('./transaction');
 const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
 
 const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
@@ -257,16 +258,65 @@ async function getCommit(recipeId, commitHash) {
     return { ...rows[0], changes };
 }
 
-// Dolt computes what the fork changed since it last matched its parent.
-async function readForkChanges(executor, forkRecipeId, baseCommit) {
-    const changes = await readDiff(executor, forkRecipeId, {
-        source: (table) => `DOLT_DIFF(?, 'HEAD', '${table}')`,
-        sourceParams: [baseCommit]
+async function readLines(executor, { table, columns }, recipeId, commitHash) {
+    const [rows] = await executor.query(
+        `SELECT line_id, sort_order, ${columns.join(', ')} FROM ${table}${asOf(commitHash)} WHERE recipe_id = ?`,
+        withAsOf(commitHash, [recipeId])
+    );
+    return new Map(rows.map((row) => [row.line_id, row]));
+}
+
+function onTopOf(current, row, columns) {
+    const changed = changedColumns(row, columns);
+    return {
+        ...row,
+        ...Object.fromEntries(columns.flatMap((column) => [
+            [`from_${column}`, current[column]],
+            [`to_${column}`, changed.includes(column) ? row[`to_${column}`] : current[column]]
+        ]))
+    };
+}
+
+function lineChangesOnTopOf(baseLines, currentLines, rows, columns) {
+    return rows.flatMap((row) => {
+        const baseLine = baseLines.get(row.from_line_id);
+        if (row.diff_type === 'removed') {
+            return baseLine ? [onTopOf(baseLine, row, columns)] : [];
+        }
+        if (row.diff_type === 'modified' && baseLine) {
+            const change = onTopOf(baseLine, row, columns);
+            return changedColumns(change, columns).length > 0 ? [change] : [];
+        }
+        const isTaken = baseLines.has(row.to_line_id) || currentLines.has(row.to_line_id);
+        return [{ ...row, diff_type: 'added', to_line_id: isTaken ? crypto.randomUUID() : row.to_line_id }];
     });
-    changes.info = changes.info
-        .filter((row) => changedColumns(row, MERGEABLE_INFO_COLUMNS).length > 0)
-        .map(({ from_title, to_title, ...row }) => row);
-    return changes;
+}
+
+// What the fork changed since it last matched its parent, as changes to the parent's version of that time.
+async function readForkChanges(executor, { forkRecipeId, parentRecipeId, baseCommit, headCommit }) {
+    const [changes, parent] = await Promise.all([
+        readDiff(executor, forkRecipeId, {
+            source: (table) => `DOLT_DIFF(?, ?, '${table}')`,
+            sourceParams: [baseCommit, headCommit]
+        }),
+        readContent(executor, parentRecipeId, baseCommit)
+    ]);
+    const lineChanges = await Promise.all(Object.entries(LINE_TABLES).map(async ([key, spec]) => {
+        const [baseLines, currentLines] = await Promise.all([
+            readLines(executor, spec, parentRecipeId, baseCommit),
+            readLines(executor, spec, parentRecipeId, null)
+        ]);
+        return [key, lineChangesOnTopOf(baseLines, currentLines, changes[key], ['sort_order', ...spec.columns])];
+    }));
+    return {
+        info: changes.info
+            .map(({ from_title, to_title, ...row }) => onTopOf(parent, row, MERGEABLE_INFO_COLUMNS))
+            .filter((row) => changedColumns(row, MERGEABLE_INFO_COLUMNS).length > 0),
+        tools: changes.tools.filter((row) => (
+            row.diff_type === 'removed' ? parent.tools.includes(row.from_name) : !parent.tools.includes(row.to_name)
+        )),
+        ...Object.fromEntries(lineChanges)
+    };
 }
 
 function hasChanges(changes) {
@@ -340,11 +390,16 @@ async function readConflicts(connection) {
  * replayed onto the parent's rows on a short-lived branch rooted at baseCommit, so Dolt
  * performs the three-way merge against the parent's own edits. The branch is always deleted.
  * The merge is committed only if beforeCommit succeeds; otherwise it is discarded.
+ * Both recipes stay locked meanwhile, and the fork must still be at expectedHead.
  *
- * @returns {Promise<{status: 'empty'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
+ * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
-async function mergeFork({
-    label, forkRecipeId, parentRecipeId, baseCommit, proposerId, mergerId, proposalMessage, message, beforeCommit, afterCommit
+async function mergeFork(merge) {
+    return retryLostWrites(() => mergeForkOnce(merge));
+}
+
+async function mergeForkOnce({
+    label, forkRecipeId, parentRecipeId, expectedHead, proposerId, mergerId, proposalMessage, message, beforeCommit, afterCommit
 }) {
     if (!isAutoCommitEnabled()) {
         throw Object.assign(new Error('Merging requires DOLT_AUTO_COMMIT'), { status: 503 });
@@ -354,7 +409,16 @@ async function mergeFork({
     let branchCreated = false;
 
     try {
-        const changes = await readForkChanges(connection, forkRecipeId, baseCommit);
+        await lockRecipes(connection, [forkRecipeId, parentRecipeId]);
+        const [[forkHead], [forkRows]] = await Promise.all([
+            listCommits(forkRecipeId, 1),
+            pool.query('SELECT base_commit FROM recipes WHERE recipe_id = ?', [forkRecipeId])
+        ]);
+        if (!forkRows[0] || forkHead?.commit_hash !== expectedHead) {
+            return { status: 'moved' };
+        }
+        const baseCommit = forkRows[0].base_commit;
+        const changes = await readForkChanges(connection, { forkRecipeId, parentRecipeId, baseCommit, headCommit: expectedHead });
         if (!hasChanges(changes)) {
             return { status: 'empty' };
         }

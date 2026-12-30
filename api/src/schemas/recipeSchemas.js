@@ -226,7 +226,7 @@ const commitMessageSchema = v.object(commitMessageEntries);
 
 const mergeSchema = v.object({
     ...commitMessageEntries,
-    expected_head: v.optional(v.nullable(v.string()), null)
+    expected_head: v.pipe(v.string(), v.minLength(1), v.maxLength(64))
 });
 
 const recipeParamsEntries = {

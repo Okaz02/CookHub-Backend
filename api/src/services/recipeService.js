@@ -738,6 +738,18 @@ async function withProposerStats(pullRequests) {
     return pullRequests.map((pr) => ({ ...pr, proposer: { ...pr.proposer, stats: stats.get(pr.proposer.user_id) } }));
 }
 
+async function readProposedVersion(source, target) {
+    const [commit] = await recipeContentDb.listCommits(source.recipe_id, 1);
+    const head = commit?.commit_hash ?? null;
+    const changes = await recipeContentDb.readForkChanges(pool, {
+        forkRecipeId: source.recipe_id,
+        parentRecipeId: target.recipe_id,
+        baseCommit: source.base_commit,
+        headCommit: head ?? 'HEAD'
+    });
+    return { head, changes };
+}
+
 async function createCheckedPullRequest(userId, recipeId, payload = {}) {
     const source = await requireAdmin(recipeId, userId, '提案');
     if (!source.parent_recipe_id) {
@@ -748,10 +760,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
         throw httpError(403, '元のレシピが非公開か削除されているため提案できません');
     }
 
-    const changes = await recipeContentDb.readForkChanges(
-        pool, source.recipe_id, source.base_commit
-    );
-    if (!source.base_commit || !recipeContentDb.hasChanges(changes)) {
+    if (!source.base_commit || !recipeContentDb.hasChanges((await readProposedVersion(source, parent)).changes)) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
 
@@ -795,10 +804,9 @@ async function getCheckedPullRequest(prId, viewerId = null) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
-    const [before, changes, sourceCommits, thread] = await Promise.all([
+    const [before, { head, changes }, thread] = await Promise.all([
         toPermissions(target, viewerId).pull ? recipeContentDb.readContent(pool, target.recipe_id) : null,
-        isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
-        recipeContentDb.listCommits(source.recipe_id, 1),
+        isOpen ? readProposedVersion(source, target) : { head: null, changes: null },
         buildProposalThread(pullRequest, source, viewerId)
     ]);
     const [proposal] = await withProposerStats([toPullRequest(pullRequest, viewerId)]);
@@ -810,7 +818,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
             before,
             changes: toChangeSections(changes),
             nutrition: numbers.proposalNumbers(before, changes),
-            source_head: canViewProposedRecipe(pullRequest, viewerId) ? sourceCommits[0]?.commit_hash ?? null : null,
+            source_head: head,
             thread,
             permissions: {
                 merge: isOpen && isTargetOwner,
@@ -869,15 +877,13 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
         throw httpError(409, 'このプルリクエストは既に対応済みです');
     }
 
-    const [sourceHead] = await recipeContentDb.listCommits(pullRequest.source_recipe_id, 1);
-    if (expected_head && expected_head !== sourceHead?.commit_hash) {
-        throw httpError(409, '提案の内容が更新されています。最新の内容を確認してから取り込んでください');
-    }
-
     const mergedProposal = `${pullRequest.title}（${pullRequest.username}さん）`;
     const result = await recipeDb.mergePullRequest(
-        pullRequest, userId, commit_message || `提案を取り込み: ${mergedProposal}`, commit_message || mergedProposal
+        pullRequest, expected_head, userId, commit_message || `提案を取り込み: ${mergedProposal}`, commit_message || mergedProposal
     );
+    if (result.status === 'moved') {
+        throw httpError(409, '提案の内容が更新されています。最新の内容を確認してから取り込んでください');
+    }
     if (result.status === 'empty') {
         throw httpError(409, '取り込む変更がありません');
     }

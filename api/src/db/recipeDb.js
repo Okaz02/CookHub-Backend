@@ -361,7 +361,6 @@ const PULL_REQUEST_SELECT = `
            sc.title AS source_title,
            s.owner_id AS source_owner_id,
            s.visibility AS source_visibility,
-           s.base_commit AS source_base_commit,
            ${collaboratorIdsColumn('s')} AS source_collaborator_ids,
            t.public_id AS target_public_id,
            tc.title AS target_title,
@@ -418,12 +417,12 @@ async function finishPullRequest(executor, prId, status, mergedCommit = null) {
     return result.affectedRows > 0;
 }
 
-async function mergePullRequest(pullRequest, mergerId, message, feedNote) {
+async function mergePullRequest(pullRequest, expectedHead, mergerId, message, feedNote) {
     return content.mergeFork({
         label: `pr-${pullRequest.id}`,
         forkRecipeId: pullRequest.source_recipe_id,
         parentRecipeId: pullRequest.target_recipe_id,
-        baseCommit: pullRequest.source_base_commit,
+        expectedHead,
         proposerId: pullRequest.user_id,
         mergerId,
         proposalMessage: `提案: ${pullRequest.title}`,
