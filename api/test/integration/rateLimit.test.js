@@ -28,6 +28,18 @@ test('回数制限', { skip }, async (t) => {
         assert.equal((await login('password1', '192.0.2.3')).status, 200);
     });
 
+    await t.test('同じ IPv6 の /64 からの登録は、まとめて数える', async () => {
+        const statuses = [];
+        for (let i = 1; i <= 6; i += 1) {
+            const { status } = await app.call('POST', '/accounts/register', {
+                body: { username: `v6-${i}`, email: `v6-${i}@example.org`, password: 'password1' },
+                headers: { 'X-Forwarded-For': `2001:db8:1:2:${i}::1` }
+            });
+            statuses.push(status);
+        }
+        assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429]);
+    });
+
     await t.test('多くの IP から1つのアカウントを試すと、アカウントごとの上限で止まる', async () => {
         const sato = 'sato';
         const statuses = [];

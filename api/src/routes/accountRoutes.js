@@ -2,11 +2,14 @@ const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
 const { registerAccount, loginAccount, logoutAccount } = require('../services/accountService');
+const { clientNetwork } = require('../utils/clientNetwork');
 const { isWebClient, setSessionCookie, clearSessionCookie } = require('../utils/sessionCookie');
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
-const loginNetworkLimit = rateLimit({ name: 'login', windowMs: FIFTEEN_MINUTES, max: 10, key: (req) => `ip:${req.ip}` });
+const byNetwork = (req) => `ip:${clientNetwork(req.ip)}`;
+
+const loginNetworkLimit = rateLimit({ name: 'login', windowMs: FIFTEEN_MINUTES, max: 10, key: byNetwork });
 
 const loginAccountLimit = rateLimit({
     name: 'login-account',
@@ -16,7 +19,7 @@ const loginAccountLimit = rateLimit({
     onlyFailures: true
 });
 
-const registerLimit = rateLimit({ name: 'register', windowMs: FIFTEEN_MINUTES, max: 5, key: (req) => `ip:${req.ip}` });
+const registerLimit = rateLimit({ name: 'register', windowMs: FIFTEEN_MINUTES, max: 5, key: byNetwork });
 
 function respondWithSession(req, res, status, { token, ...account }) {
     if (isWebClient(req)) {

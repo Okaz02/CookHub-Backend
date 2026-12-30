@@ -9,9 +9,22 @@ const recipeRoutes = require('./routes/recipeRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const userRoutes = require('./routes/userRoutes');
 
+function warnOnceAboutProxy() {
+    let warned = false;
+    return (req, res, next) => {
+        if (!warned && req.headers['x-forwarded-for'] !== undefined) {
+            warned = true;
+            console.warn('X-Forwarded-For was sent but TRUST_PROXY is not set: behind a proxy, all clients share one rate limit');
+        }
+        next();
+    };
+}
+
 const app = express();
 if (config.trustProxy !== null) {
     app.set('trust proxy', config.trustProxy);
+} else {
+    app.use(warnOnceAboutProxy());
 }
 app.disable('x-powered-by');
 app.use(cors(config.corsOrigins ? { origin: config.corsOrigins, credentials: true } : undefined));

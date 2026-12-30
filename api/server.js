@@ -4,7 +4,7 @@ const { ensurePublicBucket } = require('./src/clients/objectStorage');
 
 const PORT = process.env.PORT ?? 3001;
 
-app.listen(PORT, () => {
+app.listen(PORT, process.env.HOST, () => {
     console.log(`cookhub api listening on port ${PORT}`);
 });
 
