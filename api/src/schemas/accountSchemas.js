@@ -1,11 +1,17 @@
 const v = require('valibot');
 
+const EMOJI = /\p{RGI_Emoji}/gv;
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800[\p{Z}--[ \u3000]]]/v;
+const RESERVED_NAMES = new Set(['me', '.', '..']);
+
 const usernameSchema = v.pipe(
     v.string(),
     v.trim(),
     v.minLength(1),
     v.maxLength(255),
-    v.regex(/^[^<>\u0000-\u001f\u007f]+$/, 'no "<", ">" or control characters')
+    v.regex(/^[^<>]+$/, 'no "<" or ">"'),
+    v.check((name) => !INVISIBLE.test(name.replace(EMOJI, '')), 'no control or invisible characters'),
+    v.check((name) => !RESERVED_NAMES.has(name.toLowerCase()), 'a name that is not reserved')
 );
 
 const registerSchema = v.object({

@@ -44,3 +44,19 @@ test('材料の数量は0以上で DB の列に入る値だけ', () => {
         assert.ok(!withAmount(amount), String(amount));
     }
 });
+
+test('見えない文字や決まった名前は、ユーザー名に使えない', () => {
+    const accepts = (username) => v.is(registerSchema, { username, email: 'tanaka@example.com', password: 'password1' });
+    for (const username of ['tanaka', '田中　太郎', 'm%69ka', 'x)tanaka', 'José', 'mika👩‍🍳', '🇯🇵❤️', 'メ', 'men', '...', 'ジョン・スミス']) {
+        assert.ok(accepts(username), username);
+    }
+    for (const username of [
+        'me', 'ME', ' me ', '.', '..', 'tanaka\u200b', '\u202eakanat', 'ta\u00adnaka', 'ta\u2060naka', 'ta\u3164naka', 'ta\u2800naka',
+        'ta\u00a0naka', 'ta\u2003naka', 'ta\u2028naka', 'tanaka\ufe0f', 'ta\u200dnaka', 'ta\u{e0041}naka', 'ta\u0085naka', '\ud800'
+    ]) {
+        assert.ok(!accepts(username), JSON.stringify(username));
+    }
+    const startedAt = performance.now();
+    accepts('👩‍'.repeat(20_000));
+    assert.ok(performance.now() - startedAt < 500);
+});
