@@ -32,6 +32,7 @@ const { getProfile, searchUsers } = require('./accountService');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
 const MAX_FAMILY_NODES = 2000;
+const MAX_FAMILY_NODES_IN_DETAIL = 500;
 const LIST_LIMIT = 100;
 
 function isMember(ownerId, collaboratorIds, viewerId) {
@@ -213,7 +214,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
     const [detail, family, pullRequestRows, openPullRequestsCount, commitRows] = await Promise.all([
         getRecipeDetail(recipeId, viewerId),
-        buildVisibleFamily(current, viewerId),
+        buildVisibleFamily(current, viewerId, MAX_FAMILY_NODES_IN_DETAIL),
         recipeDb.listPullRequestsByTarget(recipeId),
         recipeDb.countOpenPullRequests(recipeId),
         recipeContentDb.listCommits(recipeId, LIST_LIMIT)
@@ -630,41 +631,14 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
     };
 }
 
-async function loadFamilyRows(current) {
-    const rowsById = new Map([[current.recipe_id, current]]);
-    let root = current;
-    while (root.parent_recipe_id != null && !rowsById.has(root.parent_recipe_id)) {
-        if (rowsById.size >= MAX_FAMILY_NODES) {
-            return { rowsById, truncated: true };
-        }
-        const parent = await recipeDb.getRecipeRow(root.parent_recipe_id);
-        if (!parent) {
-            break;
-        }
-        rowsById.set(parent.recipe_id, parent);
-        root = parent;
-    }
-
-    let frontier = [root.recipe_id];
-    const expanded = new Set();
-    while (frontier.length > 0) {
-        frontier.forEach((id) => expanded.add(id));
-        const children = await recipeDb.listRecipesByParentIds(frontier, MAX_FAMILY_NODES + 1);
-        for (const child of children) {
-            if (!rowsById.has(child.recipe_id) && rowsById.size >= MAX_FAMILY_NODES) {
-                return { rowsById, truncated: true };
-            }
-            rowsById.set(child.recipe_id, child);
-        }
-        frontier = children.map((child) => child.recipe_id).filter((id) => !expanded.has(id));
-    }
-    return { rowsById, truncated: false };
-}
-
 // Family members the viewer can see, each linked to its nearest visible ancestor.
-async function buildVisibleFamily(current, viewerId) {
-    const { rowsById, truncated } = await loadFamilyRows(current);
-    const toolsById = await recipeContentDb.listToolsByRecipeIds([...rowsById.keys()]);
+async function buildVisibleFamily(current, viewerId, maxNodes) {
+    const { recipeIds, truncated } = await recipeDb.listFamilyIds(current.recipe_id, maxNodes);
+    const [rows, toolsById] = await Promise.all([
+        recipeDb.listRecipesByIds(recipeIds),
+        recipeContentDb.listToolsByRecipeIds(recipeIds)
+    ]);
+    const rowsById = new Map(rows.map((row) => [row.recipe_id, row]));
 
     const isVisible = (row) => toPermissions(row, viewerId).pull;
     const nearestVisibleAncestorId = (row) => {
@@ -698,7 +672,7 @@ async function buildVisibleFamily(current, viewerId) {
 
 async function getCheckedRecipeFamily(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
-    const { nodes, truncated } = await buildVisibleFamily(current, viewerId);
+    const { nodes, truncated } = await buildVisibleFamily(current, viewerId, MAX_FAMILY_NODES);
     return { ok: true, data: { current_id: current.public_id, nodes, truncated } };
 }
 

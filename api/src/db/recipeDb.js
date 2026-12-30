@@ -213,15 +213,41 @@ async function listRecipesSharedWith(userId) {
     return rows;
 }
 
-async function listRecipesByParentIds(parentIds, limit) {
-    if (parentIds.length === 0) {
+async function listFamilyIds(recipeId, limit) {
+    const [ancestors] = await pool.query(
+        `WITH RECURSIVE ancestors AS (
+             SELECT recipe_id, parent_recipe_id, 0 AS depth FROM recipes WHERE recipe_id = ?
+             UNION ALL
+             SELECT p.recipe_id, p.parent_recipe_id, a.depth + 1
+             FROM ancestors a JOIN recipes p ON p.recipe_id = a.parent_recipe_id
+             WHERE a.depth < ?
+         )
+         SELECT recipe_id FROM ancestors ORDER BY depth`,
+        [recipeId, limit]
+    );
+    const ids = new Set(ancestors.map((row) => row.recipe_id));
+    if (ids.size <= limit) {
+        const [descendants] = await pool.query(
+            `WITH RECURSIVE descendants AS (
+                 SELECT recipe_id FROM recipes WHERE recipe_id = ?
+                 UNION ALL
+                 SELECT c.recipe_id FROM descendants d JOIN recipes c ON c.parent_recipe_id = d.recipe_id
+             )
+             SELECT recipe_id FROM descendants LIMIT ?`,
+            [ancestors.at(-1).recipe_id, limit + 1]
+        );
+        descendants.forEach((row) => ids.add(row.recipe_id));
+    }
+    return { recipeIds: [...ids].slice(0, limit), truncated: ids.size > limit };
+}
+
+async function listRecipesByIds(recipeIds) {
+    if (recipeIds.length === 0) {
         return [];
     }
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT} WHERE r.parent_recipe_id IN (?) ORDER BY r.created_at LIMIT ?`,
-        [parentIds, limit]
-    );
-    return rows;
+    const [rows] = await pool.query(`${RECIPE_LIST_SELECT} WHERE r.recipe_id IN (?)`, [recipeIds]);
+    const rowsById = new Map(rows.map((row) => [row.recipe_id, row]));
+    return recipeIds.map((id) => rowsById.get(id)).filter(Boolean);
 }
 
 async function createRecipe(ownerId, { visibility, ...recipeContent }, message, feedNote) {
@@ -520,7 +546,8 @@ module.exports = {
     listFeed,
     listRecipesByOwner,
     listRecipesSharedWith,
-    listRecipesByParentIds,
+    listFamilyIds,
+    listRecipesByIds,
     createRecipe,
     forkRecipe,
     updateRecipe,
