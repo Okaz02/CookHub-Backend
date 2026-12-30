@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { skip, startIntegrationApp } = require('./helpers');
+const { skip, countQueries, startIntegrationApp } = require('./helpers');
 
 const CHAIN_LENGTH = 300;
 const FLAT_FORKS = 2100;
@@ -19,17 +19,11 @@ test('家系図', { skip }, async (t) => {
         await app.admin.query('INSERT INTO recipe_contents (recipe_id, title, description) VALUES ?', [ids.map((id) => [id, `r${id}`, 'あ'.repeat(5000)])]);
     };
     const get = async (path) => (await app.call('GET', path)).body.data;
-    const countQueries = async (path) => {
-        const [[before]] = await app.admin.query("SHOW GLOBAL STATUS LIKE 'Questions'");
-        await get(path);
-        const [[after]] = await app.admin.query("SHOW GLOBAL STATUS LIKE 'Questions'");
-        return Number(after.Value) - Number(before.Value);
-    };
 
     await t.test('深いアレンジの列でも、問い合わせの数は増えない', async () => {
         await insertFamily(1000, CHAIN_LENGTH, (id) => id - 1);
-        const queries = await countQueries(`/recipes/${publicIdOf(1000 + CHAIN_LENGTH - 1)}/family`);
-        assert.ok(queries < 20, String(queries));
+        const queries = await countQueries(() => get(`/recipes/${publicIdOf(1000 + CHAIN_LENGTH - 1)}/family`));
+        assert.ok(queries > 0 && queries < 20, String(queries));
         const { nodes, truncated } = await get(`/recipes/${publicIdOf(1100)}/family`);
         assert.deepEqual([nodes.length, truncated], [CHAIN_LENGTH, false]);
         const linked = new Map(nodes.map((node) => [node.id, node.tree_parent_id]));

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { skip, startIntegrationApp } = require('./helpers');
+const { skip, countQueries, startIntegrationApp } = require('./helpers');
 
 const MAX_LINES = 200;
 const steps = (count, body = '手順') => Array.from({ length: count }, (_, index) => ({ body: `${body}${index}` }));
@@ -24,15 +24,12 @@ test('レシピの行数', { skip }, async (t) => {
 
     await t.test('行は1回の問い合わせでまとめて書く', async () => {
         const recipe = await app.save(owner, { title: '数える', steps: steps(3) });
-        const countQueries = async (body) => {
-            const [[before]] = await app.admin.query("SHOW GLOBAL STATUS LIKE 'Questions'");
-            assert.equal((await put(owner, { id: recipe.id, title: '数える', ...body })).status, 200);
-            const [[after]] = await app.admin.query("SHOW GLOBAL STATUS LIKE 'Questions'");
-            return Number(after.Value) - Number(before.Value);
-        };
-        const few = await countQueries({ steps: steps(3, 'a') });
-        const many = await countQueries({ steps: steps(MAX_LINES, 'b') });
-        assert.ok(few > 0 && many - few < 10, `${few} → ${many}`);
+        const saveSteps = (rows) => countQueries(async () => {
+            assert.equal((await put(owner, { id: recipe.id, title: '数える', steps: rows })).status, 200);
+        });
+        const few = await saveSteps(steps(3, 'a'));
+        const many = await saveSteps(steps(MAX_LINES, 'b'));
+        assert.deepEqual([few > 0, many], [true, few]);
     });
 
     await t.test('取り込みで200行を超えるときは断る', async () => {

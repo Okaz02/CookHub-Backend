@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { Connection } = require('mysql2');
 const mysql = require('mysql2/promise');
 const { loadModule, startApp } = require('../helpers');
 
@@ -22,6 +23,21 @@ async function createDatabase() {
     await admin.query(`USE ${database}`);
     process.env.DOLT_DATABASE = database;
     return admin;
+}
+
+async function countQueries(work) {
+    const { addCommand } = Connection.prototype;
+    let count = 0;
+    Connection.prototype.addCommand = function countedAddCommand(...args) {
+        count += 1;
+        return addCommand.apply(this, args);
+    };
+    try {
+        await work();
+    } finally {
+        delete Connection.prototype.addCommand;
+    }
+    return count;
 }
 
 async function startIntegrationApp() {
@@ -74,4 +90,4 @@ async function startIntegrationApp() {
     return { ...app, admin, register, save, fork, propose, close };
 }
 
-module.exports = { skip, startIntegrationApp };
+module.exports = { skip, countQueries, startIntegrationApp };
