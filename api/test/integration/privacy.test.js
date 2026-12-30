@@ -107,6 +107,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         assert.equal(open.source_title, '提案中の名前');
         assert.deepEqual(open.thread.map((entry) => entry.commit.message), ['相談して4人分に']);
 
+        await nextSecond();
         await app.call('POST', `/recipes/${proposal.id}/pull-request/close`, { token: tanaka.token });
         await nextSecond();
         await app.save(sato, { id: fork.id, title: '見送り後の名前', commit_message: '見送り後の変更' });
