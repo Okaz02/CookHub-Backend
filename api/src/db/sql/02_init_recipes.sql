@@ -74,6 +74,13 @@ CREATE TABLE recipe_events (
     KEY idx_recipe_events_created_at (created_at)
 );
 
+CREATE TABLE recipe_commits (
+    recipe_id   INT         NOT NULL,
+    commit_hash VARCHAR(64) NOT NULL,
+    author_id   INT         NULL,
+    PRIMARY KEY (recipe_id, commit_hash)
+);
+
 CREATE TABLE recipe_issues (
     id         INT                       NOT NULL AUTO_INCREMENT,
     recipe_id  INT                       NOT NULL,

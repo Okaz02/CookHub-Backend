@@ -8,13 +8,12 @@ function firstRow(result) {
     return Array.isArray(result[0]) ? result[0][0] : result[0];
 }
 
-// Emails are not exposed through the commit history API, so authors get a placeholder address.
-async function commitAuthor(connection, userId) {
+function commitAuthor(userId) {
     if (userId == null) {
         return process.env.DOLT_COMMIT_AUTHOR ?? DEFAULT_AUTHOR;
     }
-    const [rows] = await connection.query('SELECT username FROM accounts WHERE user_id = ?', [Number(userId)]);
-    return rows[0] ? `${rows[0].username} <${rows[0].username}@users.cookhub.local>` : DEFAULT_AUTHOR;
+    const name = `user-${Number(userId)}`;
+    return `${name} <${name}@users.cookhub.local>`;
 }
 
 async function commitAs(connection, message, author) {
@@ -31,7 +30,7 @@ async function commitAs(connection, message, author) {
 // Must run inside the caller's transaction: Dolt then records only this session's changes,
 // so concurrent requests never end up in each other's commits.
 async function commitInTransaction(connection, message, userId) {
-    return commitAs(connection, message, await commitAuthor(connection, userId));
+    return commitAs(connection, message, commitAuthor(userId));
 }
 
 module.exports = { commitAuthor, commitAs, commitInTransaction, firstRow, isAutoCommitEnabled };

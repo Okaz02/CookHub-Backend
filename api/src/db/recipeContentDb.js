@@ -220,32 +220,31 @@ async function readDiff(executor, recipeId, { source, sourceParams = [], where =
     return Object.fromEntries(entries);
 }
 
-const COMMIT_HASHES = VERSIONED_TABLES
-    .map((table) => `SELECT to_commit FROM dolt_diff_${table} WHERE to_recipe_id = ? OR from_recipe_id = ?`)
-    .join(' UNION ');
+const COMMIT_SELECT = `
+    SELECT l.commit_hash, l.message, COALESCE(a.username, l.committer) AS committer, l.date
+    FROM recipe_commits c
+    JOIN dolt_log l ON l.commit_hash = c.commit_hash
+    LEFT JOIN accounts a ON a.user_id = c.author_id`;
 
-function commitHashParams(recipeId) {
-    return VERSIONED_TABLES.flatMap(() => [recipeId, recipeId]);
+async function recordCommit(connection, recipeId, commitHash, authorId) {
+    await connection.query(
+        'INSERT INTO recipe_commits (recipe_id, commit_hash, author_id) VALUES (?, ?, ?)',
+        [recipeId, commitHash, authorId]
+    );
 }
 
 async function listCommits(recipeId, limit = 100) {
     const [rows] = await pool.query(
-        `SELECT commit_hash, message, committer, date
-         FROM dolt_log
-         WHERE commit_hash IN (${COMMIT_HASHES})
-         ORDER BY commit_order DESC
-         LIMIT ?`,
-        [...commitHashParams(recipeId), limit]
+        `${COMMIT_SELECT} WHERE c.recipe_id = ? ORDER BY l.commit_order DESC LIMIT ?`,
+        [recipeId, limit]
     );
     return rows;
 }
 
 async function getCommit(recipeId, commitHash) {
     const [rows] = await pool.query(
-        `SELECT commit_hash, message, committer, date
-         FROM dolt_log
-         WHERE commit_hash = ? AND commit_hash IN (${COMMIT_HASHES})`,
-        [commitHash, ...commitHashParams(recipeId)]
+        `${COMMIT_SELECT} WHERE c.recipe_id = ? AND c.commit_hash = ?`,
+        [recipeId, commitHash]
     );
     if (!rows[0]) {
         return null;
@@ -359,8 +358,8 @@ async function mergeFork({
         if (!hasChanges(changes)) {
             return { status: 'empty' };
         }
-        const proposerAuthor = await commitAuthor(connection, proposerId);
-        const mergerAuthor = await commitAuthor(connection, mergerId);
+        const proposerAuthor = commitAuthor(proposerId);
+        const mergerAuthor = commitAuthor(mergerId);
 
         await connection.query('CALL DOLT_BRANCH(?, ?)', [branch, baseCommit]);
         branchCreated = true;
@@ -368,7 +367,7 @@ async function mergeFork({
         await connection.query(`USE \`${databaseName}/${branch}\``);
         await connection.beginTransaction();
         await applyChanges(connection, parentRecipeId, changes);
-        await commitAs(connection, proposalMessage, proposerAuthor);
+        const proposalCommit = await commitAs(connection, proposalMessage, proposerAuthor);
         await connection.commit();
         await connection.query(`USE \`${databaseName}\``);
 
@@ -383,7 +382,7 @@ async function mergeFork({
 
         await beforeCommit(connection);
         const commit = await commitAs(connection, message, mergerAuthor);
-        await afterCommit(connection, commit);
+        await afterCommit(connection, commit, proposalCommit);
         await connection.query('COMMIT');
         return { status: 'merged', commit };
     } catch (error) {
@@ -421,6 +420,7 @@ module.exports = {
     writeIngredients,
     copyContent,
     deleteContent,
+    recordCommit,
     listCommits,
     getCommit,
     readForkChanges,

@@ -11,6 +11,7 @@ DROP TABLE IF EXISTS recipe_collaborators;
 DROP TABLE IF EXISTS recipe_stars;
 DROP TABLE IF EXISTS recipe_pull_request_comments;
 DROP TABLE IF EXISTS recipe_issues;
+DROP TABLE IF EXISTS recipe_commits;
 DROP TABLE IF EXISTS recipe_events;
 DROP TABLE IF EXISTS recipe_pull_requests;
 DROP TABLE IF EXISTS recipe_steps;

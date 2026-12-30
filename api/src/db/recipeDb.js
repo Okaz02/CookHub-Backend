@@ -151,6 +151,9 @@ async function recordEvent(connection, { recipeId, actorId, kind, message, feedN
         'INSERT INTO recipe_events (recipe_id, actor_id, kind, message, feed_note, commit_hash) VALUES (?, ?, ?, ?, ?, ?)',
         [recipeId, actorId, kind, message.slice(0, 255), feedNote ? feedNote.slice(0, 255) : null, commit]
     );
+    if (commit) {
+        await content.recordCommit(connection, recipeId, commit, actorId);
+    }
 }
 
 async function listRecipesByOwner(ownerId, viewerId) {
@@ -244,7 +247,7 @@ async function deleteRecipe(recipeId, actorId, message) {
         await content.deleteContent(connection, recipeId);
         const proposals = `SELECT id FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?`;
         await connection.query(`DELETE FROM recipe_pull_request_comments WHERE pull_request_id IN (${proposals})`, [recipeId, recipeId]);
-        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators', 'recipe_events']) {
+        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators', 'recipe_events', 'recipe_commits']) {
             await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
         }
         await connection.query(
@@ -387,7 +390,8 @@ async function mergePullRequest(pullRequest, mergerId, message, feedNote) {
                 throw httpError(409, 'このプルリクエストは既に対応済みです');
             }
         },
-        afterCommit: async (connection, commit) => {
+        afterCommit: async (connection, commit, proposalCommit) => {
+            await content.recordCommit(connection, pullRequest.target_recipe_id, proposalCommit, pullRequest.user_id);
             await connection.query('UPDATE recipe_pull_requests SET merged_commit_hash = ? WHERE id = ?', [commit, pullRequest.id]);
             await connection.query('UPDATE recipes SET base_commit = ? WHERE recipe_id = ?', [commit, pullRequest.source_recipe_id]);
             await connection.query('UPDATE recipes SET updated_at = NOW() WHERE recipe_id = ?', [pullRequest.target_recipe_id]);
