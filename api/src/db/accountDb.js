@@ -1,6 +1,7 @@
 const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
+const { comparableUsername } = require('../utils/comparableUsername');
 
 const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
@@ -13,8 +14,8 @@ function withoutExternalAvatar(row) {
 async function createAccount(username, email, passwordHash) {
     const userId = await withTransaction(async (connection) => {
         const [result] = await connection.execute(
-            'INSERT INTO accounts (username, email) VALUES (?, ?)',
-            [username, email]
+            'INSERT INTO accounts (username, comparable_username, email) VALUES (?, ?, ?)',
+            [username, comparableUsername(username), email]
         );
         await connection.execute(
             'INSERT INTO account_credentials (user_id, password_hash) VALUES (?, ?)',

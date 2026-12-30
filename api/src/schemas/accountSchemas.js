@@ -1,5 +1,6 @@
 const v = require('valibot');
 const { isUploadedImageUrl } = require('../utils/imageUrl');
+const { comparableUsername } = require('../utils/comparableUsername');
 
 const EMOJI = /\p{RGI_Emoji}/gv;
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800[\p{Z}--[ \u3000]]]/v;
@@ -12,7 +13,8 @@ const usernameSchema = v.pipe(
     v.maxLength(255),
     v.regex(/^[^<>]+$/, 'no "<" or ">"'),
     v.check((name) => !INVISIBLE.test(name.replace(EMOJI, '')), 'no control or invisible characters'),
-    v.check((name) => !RESERVED_NAMES.has(name.toLowerCase()), 'a name that is not reserved')
+    v.check((name) => !RESERVED_NAMES.has(comparableUsername(name)), 'a name that is not reserved'),
+    v.check((name) => comparableUsername(name).length <= 255, 'at most 255 characters once full-width and combined characters are expanded')
 );
 
 const registerSchema = v.object({

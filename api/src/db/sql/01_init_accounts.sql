@@ -1,17 +1,19 @@
 USE cookhub;
 
 CREATE TABLE accounts (
-    user_id    INT          NOT NULL AUTO_INCREMENT,
-    username   VARCHAR(255) NOT NULL,
-    email      VARCHAR(255) NOT NULL,
-    avatar_url VARCHAR(512) NULL,
-    bio        VARCHAR(300) NULL,
-    is_active  BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    user_id             INT          NOT NULL AUTO_INCREMENT,
+    username            VARCHAR(255) NOT NULL,
+    email               VARCHAR(255) NOT NULL,
+    avatar_url          VARCHAR(512) NULL,
+    bio                 VARCHAR(300) NULL,
+    is_active           BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    comparable_username VARCHAR(255) NULL,
     PRIMARY KEY (user_id),
     UNIQUE KEY uq_accounts_username (username),
-    UNIQUE KEY uq_accounts_email (email)
+    UNIQUE KEY uq_accounts_email (email),
+    UNIQUE KEY uq_accounts_comparable_username (comparable_username)
 );
 
 CREATE TABLE account_credentials (
