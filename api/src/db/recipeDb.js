@@ -492,12 +492,22 @@ async function listPullRequestsReceived(userId) {
 }
 
 async function createPullRequest(sourceRecipeId, targetRecipeId, userId, { title, content: body }) {
-    const [result] = await pool.query(
-        `INSERT INTO recipe_pull_requests (source_recipe_id, target_recipe_id, user_id, title, content)
-         VALUES (?, ?, ?, ?, ?)`,
-        [sourceRecipeId, targetRecipeId, userId, title, body]
-    );
-    return getPullRequest(result.insertId);
+    const pullRequestId = await withTransaction(async (connection) => {
+        const [open] = await connection.query(
+            "SELECT 1 FROM recipe_pull_requests WHERE source_recipe_id = ? AND status = 'open' LIMIT 1",
+            [sourceRecipeId]
+        );
+        if (open.length > 0) {
+            throw httpError(409, 'このアレンジからの提案は、もう返事待ちです。見送ると、新しく出せます');
+        }
+        const [result] = await connection.query(
+            `INSERT INTO recipe_pull_requests (source_recipe_id, target_recipe_id, user_id, title, content)
+             VALUES (?, ?, ?, ?, ?)`,
+            [sourceRecipeId, targetRecipeId, userId, title, body]
+        );
+        return result.insertId;
+    }, [sourceRecipeId]);
+    return getPullRequest(pullRequestId);
 }
 
 async function finishPullRequest(executor, prId, status, mergedCommit = null) {
