@@ -353,6 +353,10 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
+    if (input.visibility === 'public' && existing.visibility === 'private'
+        && await recipeDb.descendsFromPrivateRecipeOfOthers(recipeId, userId)) {
+        throw httpError(403, '元のレシピが非公開のあいだは公開にできません');
+    }
     return applyUpdate(userId, recipeId, existing, input, (recipe) => `レシピを更新: ${recipe.title}`);
 }
 

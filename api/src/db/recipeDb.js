@@ -59,6 +59,23 @@ async function getRecipeIdByPublicId(publicId) {
     return rows[0]?.recipe_id ?? null;
 }
 
+async function descendsFromPrivateRecipeOfOthers(recipeId, userId) {
+    const [rows] = await pool.query(
+        `WITH RECURSIVE ancestors AS (
+             SELECT p.recipe_id, p.parent_recipe_id, p.owner_id
+             FROM recipes r JOIN recipes p ON p.recipe_id = r.parent_recipe_id
+             WHERE r.recipe_id = ? AND p.visibility = 'private'
+             UNION ALL
+             SELECT p.recipe_id, p.parent_recipe_id, p.owner_id
+             FROM ancestors a JOIN recipes p ON p.recipe_id = a.parent_recipe_id
+             WHERE p.visibility = 'private'
+         )
+         SELECT 1 FROM ancestors WHERE owner_id <> ? LIMIT 1`,
+        [recipeId, userId]
+    );
+    return rows.length > 0;
+}
+
 async function getRecipeDetail(recipeId) {
     const row = await getRecipeRow(recipeId);
     if (!row) {
@@ -444,6 +461,7 @@ async function createComment(pullRequestId, userId, body) {
 module.exports = {
     getRecipeRow,
     getRecipeIdByPublicId,
+    descendsFromPrivateRecipeOfOthers,
     getRecipeDetail,
     listPopularRecipes,
     listActiveRecipes,
