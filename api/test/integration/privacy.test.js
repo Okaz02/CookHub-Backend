@@ -70,4 +70,24 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         await setVisibility(tanaka, secret.id, 'public', '門外不出');
         assert.equal((await setVisibility(sato, fork.id, 'public', '公開')).status, 200);
     });
+
+    await t.test('見られなくなったレシピの今の中身は、提案した人にも見せない', async () => {
+        const target = await app.save(tanaka, { title: '改良前', description: '公開中の説明' });
+        const fork = await app.fork(sato, target.id, { visibility: 'public' });
+        await app.save(sato, { id: fork.id, title: '改良', servings: 3 });
+        const proposal = await app.propose(sato, fork.id);
+        const open = await get(`/recipes/${proposal.id}/pull-request`, sato);
+        assert.equal(open.body.data.before.description, '公開中の説明');
+
+        await app.call('PUT', '/recipes', { token: tanaka.token, body: { id: target.id, title: '秘密の新名', description: '秘密の説明', visibility: 'private' } });
+        const { status, body } = await get(`/recipes/${proposal.id}/pull-request`, sato);
+        assert.equal(status, 200);
+        assert.equal(body.data.title, '改良');
+        assert.ok(body.data.changes.length > 0);
+        assert.deepEqual([body.data.before, body.data.nutrition, body.data.target_title], [null, null, null]);
+        for (const page of [`/recipes/${proposal.id}/pull-request`, '/users/me', '/recipes/pull-requests/mine']) {
+            assert.ok(!JSON.stringify((await get(page, sato)).body).includes('秘密の'), page);
+        }
+        assert.equal((await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data.before.description, '秘密の説明');
+    });
 });

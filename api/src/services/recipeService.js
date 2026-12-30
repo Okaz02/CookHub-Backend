@@ -703,8 +703,7 @@ async function setCheckedRecipeStar(userId, recipeId, starred) {
 function toPullRequest(row, viewerId = null) {
     const canViewSource = canView(row.source_owner_id, row.source_collaborator_ids, row.source_visibility, viewerId)
         || row.target_owner_id === viewerId;
-    const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_visibility, viewerId)
-        || row.user_id === viewerId;
+    const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_visibility, viewerId);
 
     return {
         id: row.id,
@@ -788,7 +787,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
 
     const isOpen = pullRequest.status === 'open';
     const [before, changes, sourceCommits, thread] = await Promise.all([
-        recipeContentDb.readContent(pool, target.recipe_id),
+        toPermissions(target, viewerId).pull ? recipeContentDb.readContent(pool, target.recipe_id) : null,
         isOpen ? recipeContentDb.readForkChanges(pool, source.recipe_id, source.base_commit) : null,
         recipeContentDb.listCommits(source.recipe_id, 1),
         buildProposalThread(pullRequest, source, viewerId)
@@ -801,7 +800,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
             ...proposal,
             before,
             changes: toChangeSections(changes),
-            nutrition: numbers.proposalNumbers(before, changes),
+            nutrition: before && numbers.proposalNumbers(before, changes),
             source_head: sourceCommits[0]?.commit_hash ?? null,
             thread,
             permissions: {
