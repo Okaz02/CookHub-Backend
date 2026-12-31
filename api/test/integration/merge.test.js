@@ -212,6 +212,18 @@ test('提案の取り込み', { skip }, async (t) => {
         }
     });
 
+    await t.test('起動時に消すのは、取り込みの途中ではありえない古いブランチだけ', async () => {
+        const { deleteStaleMergeBranches } = require('../../src/db/recipeContentDb');
+        const minutesAgo = (minutes) => `merge-${Date.now() - minutes * 60 * 1000}-pr-1-abcd1234`;
+        const names = [minutesAgo(1), minutesAgo(11), 'merge-pr-1-abcd1234', 'other'];
+        for (const name of names) {
+            await app.admin.query('CALL DOLT_BRANCH(?)', [name]);
+        }
+        await deleteStaleMergeBranches();
+        const [left] = await app.admin.query("SELECT name FROM dolt_branches WHERE name <> 'main' ORDER BY name");
+        assert.deepEqual(left.map(({ name }) => name), [names[0], 'other']);
+    });
+
     await t.test('取り込みと見送りが同時でも、どちらか1つだけが通る', async () => {
         for (let i = 0; i < 5; i += 1) {
             const target = await app.save(owner, { title: '取り合い' });

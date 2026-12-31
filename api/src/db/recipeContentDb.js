@@ -483,7 +483,7 @@ async function mergeForkOnce({
         throw Object.assign(new Error('Merging requires DOLT_AUTO_COMMIT'), { status: 503 });
     }
     const connection = await createDedicatedConnection();
-    const branch = `merge-${label}-${crypto.randomBytes(4).toString('hex')}`;
+    const branch = `merge-${Date.now()}-${label}-${crypto.randomBytes(4).toString('hex')}`;
     let branchCreated = false;
 
     try {
@@ -535,10 +535,14 @@ async function mergeForkOnce({
     }
 }
 
+const LONGEST_MERGE_MS = 10 * 60 * 1000;
+
 async function deleteStaleMergeBranches() {
     const [rows] = await pool.query("SELECT name FROM dolt_branches WHERE name LIKE 'merge-%'");
-    if (rows.length > 0) {
-        await pool.query("CALL DOLT_BRANCH('-D', ?)", [rows.map((row) => row.name)]);
+    const isRunning = (name) => Number(name.split('-')[1]) > Date.now() - LONGEST_MERGE_MS;
+    const staleNames = rows.map((row) => row.name).filter((name) => !isRunning(name));
+    if (staleNames.length > 0) {
+        await pool.query("CALL DOLT_BRANCH('-D', ?)", [staleNames]);
     }
 }
 
