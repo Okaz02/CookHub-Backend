@@ -401,6 +401,7 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
 async function deleteCheckedRecipe(userId, recipeId) {
     const existing = await requireAdmin(recipeId, userId, '削除');
     const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `レシピを削除: ${existing.title}`);
+    const toolsById = await recipeContentDb.listToolsByRecipeIds(tools.length > 0 ? recipeRows.map((row) => row.recipe_id) : []);
     return { ok: true, commit, data: { id: existing.public_id } };
 }
 
@@ -414,7 +415,10 @@ async function searchRecipes(query, viewerId = null) {
     return {
         ok: true,
         data: {
-            recipes: recipeRows.map((row) => toRecipe(row, viewerId)),
+            recipes: recipeRows.map((row) => ({
+                ...toRecipe(row, viewerId),
+                missing_tools: toolsById.get(row.recipe_id)?.tools.filter((tool) => !tools.includes(tool)) ?? []
+            })),
             users: userSearch.data
         }
     };

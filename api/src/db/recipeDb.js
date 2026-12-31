@@ -131,21 +131,25 @@ function escapeLike(value) {
     return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-// tools: lists tools, all of them in this set; recipes with no tools listed are left out (empty = no filter).
+const TOOL_MATCH = `JOIN (
+    SELECT recipe_id, SUM(name NOT IN (?)) AS missing_count
+    FROM recipe_tools
+    WHERE kind = 'tool'
+    GROUP BY recipe_id
+    HAVING SUM(name IN (?)) > 0
+) tool_match ON tool_match.recipe_id = r.recipe_id`;
+
+// tools: recipes that use at least one of them, those that need the fewest others first (empty = no filter).
 async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
 
+    const hasTools = tools.length > 0;
     if (q) {
         const pattern = `%${escapeLike(q)}%`;
         conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
             OR r.recipe_id IN (SELECT i.recipe_id FROM recipe_ingredients i WHERE i.name LIKE ?))`);
         params.push(pattern, pattern, pattern, pattern);
-    }
-    if (tools.length > 0) {
-        conditions.push("EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool')");
-        conditions.push("NOT EXISTS (SELECT 1 FROM recipe_tools t WHERE t.recipe_id = r.recipe_id AND t.kind = 'tool' AND t.name NOT IN (?))");
-        params.push(tools);
     }
     if (servings !== null) {
         conditions.push('rc.servings = ?');
@@ -158,9 +162,10 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
          JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
          JOIN accounts a ON a.user_id = r.owner_id
          WHERE ${conditions.join(' AND ')}
-         ORDER BY ${STARS_COUNT} DESC, r.updated_at DESC
+         ${hasTools ? TOOL_MATCH : ''}
+         ORDER BY ${hasTools ? 'tool_match.missing_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
-        [...params, limit]
+        [...(hasTools ? [tools, tools] : []), ...params, limit]
     );
 }
 

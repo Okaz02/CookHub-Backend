@@ -152,8 +152,7 @@ const queryNumber = (max, fallback) => {
 
 const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
 
-// tools (comma separated) and tool (repeated, commas kept): recipes that list tools, all inside this set;
-// an empty list does not filter.
+// tools (comma separated) and tool (repeated, commas kept) are read as one list; an empty list does not filter.
 const searchQuerySchema = v.pipe(
     v.object({
         q: queryText(),

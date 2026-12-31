@@ -60,11 +60,23 @@ test('ランキングと検索', { skip }, async (t) => {
         assert.deepEqual(await titles(search({ q: '煮物' })), ['人気の煮物', '静かな煮物']);
         assert.deepEqual((await titles(search({ q: '煮物' }), owner)).toSorted(), ['人気の煮物', '秘密の煮物', '静かな煮物'].toSorted());
         assert.deepEqual((await titles(search({ q: '大根' }))).toSorted(), ['人気の煮物', '公開の派生', '活発な焼き物'].toSorted());
-        assert.deepEqual(await titles(search({ tools: '鍋' })), ['静かな煮物']);
         assert.deepEqual(await titles(search({ q: '煮物', servings: 4 })), ['人気の煮物']);
         assert.deepEqual(await titles(search({ q: '100%' })), []);
         await app.call('POST', `/recipes/${secret.id}/collaborators`, { token: owner.token, body: { username: 'member', role: 'editor' } });
         assert.ok((await titles(search({ q: '秘密' }), member)).includes('秘密の煮物'));
+    });
+
+    await t.test('器具の検索は、足りない器具が少ない順に出し、足りない器具を教える', async () => {
+        await app.save(owner, { title: '焼き飯', tools: ['IH', 'ガス', 'フライパン'] });
+        await app.save(owner, { title: 'トースト', tools: ['トースター'] });
+        const found = async (tools, user) => (await app.call('GET', search({ tools }), { token: user?.token })).body.data.recipes
+            .map(({ title, missing_tools: missing }) => [title, missing.toSorted()]);
+        assert.deepEqual(await found('鍋'), [['静かな煮物', []], ['人気の煮物', ['IH']]]);
+        assert.deepEqual(await found('IH,フライパン'), [['人気の煮物', ['鍋']], ['焼き飯', ['ガス']]]);
+        assert.deepEqual(await found('ガス,フライパン,鍋'), [['静かな煮物', []], ['人気の煮物', ['IH']], ['焼き飯', ['IH']]]);
+        await app.save(owner, { title: '秘密の鍋', tools: ['鍋'], visibility: 'private' });
+        assert.ok(!(await found('鍋')).some(([title]) => title === '秘密の鍋'));
+        assert.ok((await found('鍋', owner)).some(([title]) => title === '秘密の鍋'));
     });
 
     await t.test('一覧に出ないレシピの分まで、列を計算しない', async () => {
