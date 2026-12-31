@@ -44,6 +44,7 @@ mockModule('db/recipeDb.js', {
     getRecipeRow: async () => recipeRow(),
     getRecipeDetail: async () => ({ ...recipeRow(), ...content, latest_commit: commitRow }),
     isRecipeStarred: async () => false,
+    recordRecipeView: async () => {},
     listPullRequestsByTarget: async () => [],
     countOpenPullRequests: async () => 0,
     listFamilyIds: async (id) => ({ recipeIds: [id], truncated: false }),

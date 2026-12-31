@@ -46,7 +46,7 @@ function respond(status, handler) {
 }
 
 router.put('/', requireAuth, recipeWriteLimit, respond(200, (req, userId) => service.saveRecipe(userId, req.body)));
-router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId)));
+router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId, req.ip)));
 router.get('/popular', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.listPopularRecipes(userId)));
 router.get('/active', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.listActiveRecipes(userId)));
 router.get('/search', optionalAuth, recipeSearchLimit, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));

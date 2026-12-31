@@ -29,6 +29,7 @@ const {
     ownerRecipesQuerySchema
 } = require('../schemas/recipeSchemas');
 const { getProfile, searchUsers } = require('./accountService');
+const { prefectureOfNetwork } = require('./prefectureOfNetwork');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
 
@@ -221,7 +222,8 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null) {
         buildVisibleFamily(current, viewerId, MAX_FAMILY_NODES_IN_DETAIL),
         recipeDb.listPullRequestsByTarget(recipeId),
         recipeDb.countOpenPullRequests(recipeId),
-        recipeContentDb.listCommits(recipeId, LIST_LIMIT)
+        recipeContentDb.listCommits(recipeId, LIST_LIMIT),
+        viewerId != null && recipeDb.recordRecipeView(viewerId, recipeId)
     ]);
     const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
     const arrangements = family.nodes.filter((node) => node.tree_parent_id === detail.id);
@@ -479,9 +481,55 @@ async function listFeed(userId) {
     return { ok: true, data: rows.map((row) => toEvent(row, userId)) };
 }
 
+const LONG_AGO_DAYS = 30;
+const SUGGESTIONS_PER_KIND = 3;
+const LOCAL_SUGGESTIONS = 2 * SUGGESTIONS_PER_KIND;
+
+function shuffled(items) {
+    return items
+        .map((item) => ({ item, position: Math.random() }))
+        .sort((a, b) => a.position - b.position)
+        .map(({ item }) => item);
+}
+
+async function pickArrangeSuggestions(viewerId, ip) {
+    const prefecture = prefectureOfNetwork(ip);
+    const seenLongAgo = viewerId != null
+        ? await recipeDb.pickRecipesSeenLongAgo(viewerId, LONG_AGO_DAYS, SUGGESTIONS_PER_KIND)
+        : [];
+    const pickedIds = seenLongAgo.map((row) => row.recipe_id);
+    const nearby = prefecture
+        ? await recipeDb.pickLocalRecipes({ prefecture, exceptRecipeIds: pickedIds }, SUGGESTIONS_PER_KIND)
+        : [];
+    pickedIds.push(...nearby.map((row) => row.recipe_id));
+    const nationwide = await recipeDb.pickLocalRecipes({ exceptRecipeIds: pickedIds }, LOCAL_SUGGESTIONS - nearby.length);
+    pickedIds.push(...nationwide.map((row) => row.recipe_id));
+
+    const [recipeRows, latestArrangements] = await Promise.all([
+        recipeDb.listRecipesByIds(pickedIds),
+        viewerId != null ? recipeDb.listLatestArrangements(viewerId, pickedIds) : new Map()
+    ]);
+    const recipeRowById = new Map(recipeRows.map((row) => [row.recipe_id, row]));
+    const suggestions = [
+        ...seenLongAgo.map((row) => ({ ...row, reason: 'seen_long_ago' })),
+        ...nearby.map((row) => ({ ...row, reason: 'nearby' })),
+        ...nationwide.map((row) => ({ ...row, reason: 'nationwide' }))
+    ];
+    return shuffled(suggestions)
+        .filter((suggestion) => recipeRowById.has(suggestion.recipe_id))
+        .map((suggestion) => ({
+            recipe: toRecipe(recipeRowById.get(suggestion.recipe_id), viewerId),
+            reason: suggestion.reason,
+            prefecture: suggestion.prefecture ?? null,
+            last_viewed_at: suggestion.last_viewed_at ?? null,
+            latest_arrangement: latestArrangements.get(suggestion.recipe_id) ?? null
+        }));
+}
+
 // Everything the home screen shows, so it needs a single request. Signed-out viewers get no feed.
-async function getHomeSections(viewerId = null) {
-    const [feedRows, activeRows, popularRows] = await Promise.all([
+async function getHomeSections(viewerId = null, ip = null) {
+    const [arrangeSuggestions, feedRows, activeRows, popularRows] = await Promise.all([
+        pickArrangeSuggestions(viewerId, ip),
         viewerId != null ? recipeDb.listFeed(viewerId, LIST_LIMIT) : [],
         recipeDb.listActiveRecipes(ACTIVE_DAYS, LIST_LIMIT),
         recipeDb.listPopularRecipes(LIST_LIMIT)
@@ -489,6 +537,7 @@ async function getHomeSections(viewerId = null) {
     return {
         ok: true,
         data: {
+            arrange_suggestions: arrangeSuggestions,
             feed_events: feedRows.map((row) => toEvent(row, viewerId)),
             active_recipes: activeRows.map((row) => toRecipe(row, viewerId)),
             popular_recipes: popularRows.map((row) => toRecipe(row, viewerId))

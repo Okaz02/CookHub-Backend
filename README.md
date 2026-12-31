@@ -101,7 +101,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 ```
 00_reset_tables.sql           既存テーブルを落とす
 01_init_accounts.sql          accounts / account_credentials / pending_registrations / password_resets / auth_tokens / account_follows / account_kitchens / rate_limit_hits / uploads
-02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_commits / recipe_issues /
+02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_views / local_recipes / recipe_pull_requests / recipe_events / recipe_commits / recipe_issues /
                               recipe_pull_request_comments
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
 98_init_dolt_ignore.sql       履歴対象外のテーブルを dolt_ignore に登録する
@@ -142,6 +142,8 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipes` | レシピの登録簿（`owner_id` / `parent_recipe_id` / `visibility` / `base_commit`） |
 | `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
 | `recipe_stars` | いいね。`stars_count` はここから数える |
+| `recipe_views` | ログイン中の人がレシピを最後に開いた日時（1人1レシピにつき1行）。「アレンジしよう」で昔見たレシピを出すのに使う |
+| `local_recipes` | 郷土料理として登録したレシピと、その都道府県・出典のページ |
 | `recipe_pull_requests` | 提案（`source_recipe_id` → `target_recipe_id`） |
 | `recipe_issues` | レシピへの Issue |
 | `recipe_pull_request_comments` | 提案へのコメント |
@@ -268,12 +270,36 @@ npm start
 npm test                     # DBを使わない自動テスト（node:test）
 ```
 
+郷土料理を登録する（登録済みのものは飛ばすので、何度動かしてもよい）。
+
+```bash
+node scripts/import-local-recipes.js
+```
+
 Dolt のデータ層（マージ・衝突・コミットの分離）の結合テストは、実際の Dolt サーバーに対して動かす。
 `cookhub_test_<時刻>` というDBを作って終わったら消すので、DBを作成できるユーザーで接続する。
 
 ```bash
 DOLT_INTEGRATION=1 DOLT_HOST=127.0.0.1 DOLT_PORT=3306 DOLT_USER=xxxxx DOLT_PASSWORD=xxxxx npm test
 ```
+
+## アレンジしよう（ホーム）
+
+`GET /api/recipes/home` の `arrange_suggestions` は、次のものをまとめてランダムな順に返す。開くたびに変わる。
+
+| `reason` | 内容 | 件数 |
+| --- | --- | --- |
+| `seen_long_ago` | 30日より前に見たきりのレシピ（ログイン中だけ）。自分のアレンジも含む | 3件まで |
+| `nearby` | 接続元の IP から分かる都道府県の郷土料理 | 3件まで |
+| `nationwide` | 全国の郷土料理。県が分からないときは、すべてここから出す | `nearby` と合わせて6件 |
+
+すでにアレンジしたレシピには、いちばん新しい自分のアレンジが `latest_arrangement` に入る。
+IP アドレスは都道府県を引くのに使うだけで、保存も外部への送信もしない。リバースプロキシ配下では `TRUST_PROXY` が要る。
+
+| データ | 出典 | 作り直し方 |
+| --- | --- | --- |
+| `api/src/data/local-recipes.json` | 農林水産省「うちの郷土料理」（公共データ利用規約 第1.0版）。写真と、提供元が本や冊子のレシピは、第三者に権利があるので入れない | `scripts/build-local-recipes.py` |
+| `api/src/data/jp-networks.json` | [DB-IP](https://db-ip.com) の IP to City Lite（CC BY 4.0）。`nearby` を出す画面には DB-IP.com へのリンクが要る。日本の IPv4 の半分近くが集まっている `千代田区` は、住んでいる場所の手がかりにならないので入れない | `scripts/build-jp-networks.py` |
 
 ## 認証
 
