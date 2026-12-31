@@ -560,6 +560,7 @@ module.exports = {
     getCommit,
     readForkChanges,
     hasChanges,
+    withForkChanges,
     mergeFork,
     deleteStaleMergeBranches,
     headCommit

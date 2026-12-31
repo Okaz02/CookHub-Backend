@@ -892,7 +892,9 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         data: {
             ...proposal,
             changes: toChangeSections(changes),
-            nutrition: numbers.proposalNumbers(targetContent, changes),
+            nutrition: targetContent && changes
+                ? numbers.proposalNumbers(targetContent, recipeContentDb.withForkChanges(targetContent, changes))
+                : null,
             source_head: head,
             thread: toProposalThread(pullRequest, source, commentRows, commitRows, viewerId),
             permissions: {

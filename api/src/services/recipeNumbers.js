@@ -21,39 +21,9 @@ function nutritionFor(content) {
     return content ? nutritionOf(content.ingredients, content.servings) : null;
 }
 
-function lineFromDiff(row, prefix) {
-    return { name: row[`${prefix}_name`], amount: row[`${prefix}_amount`], unit: row[`${prefix}_unit`] };
-}
-
-/**
- * The target recipe as it would read after a proposal: the proposal's line changes replayed onto it.
- * Used for numbers only; the real merge is Dolt's three-way merge.
- */
-function applyChangesToContent(before, changes) {
-    const info = { ...before };
-    for (const row of changes.info) {
-        if (row.diff_type !== 'removed' && String(row.from_servings) !== String(row.to_servings)) {
-            info.servings = row.to_servings;
-        }
-    }
-    const lines = new Map(before.ingredients.map((item) => [item.id, item]));
-    for (const row of changes.ingredients) {
-        if (row.diff_type === 'removed') {
-            lines.delete(row.from_line_id);
-        } else {
-            lines.set(row.to_line_id, { id: row.to_line_id, ...lineFromDiff(row, 'to') });
-        }
-    }
-    return { ...info, ingredients: [...lines.values()] };
-}
-
-function proposalNumbers(before, changes) {
-    if (!before || !changes) {
-        return null;
-    }
-    const from = nutritionFor(before);
-    const to = nutritionFor(applyChangesToContent(before, changes));
-    return { before: from, after: to, delta: nutritionDelta(from, to) };
+function proposalNumbers(contentBefore, contentAfter) {
+    const [before, after] = [contentBefore, contentAfter].map(nutritionFor);
+    return { before, after, delta: nutritionDelta(before, after) };
 }
 
 /**

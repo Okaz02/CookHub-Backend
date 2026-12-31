@@ -129,6 +129,17 @@ test('提案の取り込み', { skip }, async (t) => {
         }
     });
 
+    await t.test('取り込む前に見せる塩分と糖質は、取り込んだあとの値と同じ', async () => {
+        const target = await app.save(owner, { title: '煮物', servings: 1, ingredients: [{ name: '砂糖', amount: '50g' }] });
+        const fork = await app.fork(proposer, target.id, { visibility: 'public' });
+        const [{ id }] = target.ingredients;
+        await app.save(owner, { id: target.id, title: '煮物', servings: 1, ingredients: [{ id, name: '砂糖', amount: '30g' }] });
+        await app.save(proposer, { id: fork.id, title: '煮物', servings: 1, ingredients: [{ name: '醤油', amount: '大さじ1' }, { id, name: '砂糖', amount: '50g' }] });
+        const { nutrition } = await reviewAndMerge(await app.propose(proposer, fork.id));
+        const { salt, sugar } = (await detailOf(target.id)).nutrition;
+        assert.deepEqual([nutrition.after.salt, nutrition.after.sugar], [salt, sugar]);
+    });
+
     await t.test('変更前の値には、元レシピの値を見せる', async () => {
         const target = await app.save(owner, { title: '汁', description: '最初', steps: [{ body: '最初の手順' }], tools: ['鍋'] });
         const fork = await app.fork(proposer, target.id, { visibility: 'public' });
