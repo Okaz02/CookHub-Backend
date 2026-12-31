@@ -132,14 +132,14 @@ function escapeLike(value) {
 }
 
 const TOOL_MATCH = `JOIN (
-    SELECT recipe_id, SUM(name NOT IN (?)) AS missing_count
+    SELECT recipe_id, SUM(name IN (?)) AS matched_count, COUNT(*) AS tool_count
     FROM recipe_tools
     WHERE kind = 'tool'
     GROUP BY recipe_id
-    HAVING SUM(name IN (?)) > 0
+    HAVING matched_count > 0
 ) tool_match ON tool_match.recipe_id = r.recipe_id`;
 
-// tools: recipes that use at least one of them, those that need the fewest others first (empty = no filter).
+// tools: recipes that use at least one of them, most matches first, then fewest other tools (empty = no filter).
 async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
@@ -163,9 +163,9 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
          JOIN accounts a ON a.user_id = r.owner_id
          ${hasTools ? TOOL_MATCH : ''}
          WHERE ${conditions.join(' AND ')}
-         ORDER BY ${hasTools ? 'tool_match.missing_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC
+         ORDER BY ${hasTools ? 'tool_match.matched_count DESC, tool_match.tool_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
-        [...(hasTools ? [tools, tools] : []), ...params, limit]
+        [...(hasTools ? [tools] : []), ...params, limit]
     );
 }
 

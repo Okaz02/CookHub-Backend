@@ -452,7 +452,7 @@ IPv6 は /64 を1つのIPとして数える。
 ### /api/users/me/kitchens
 
 「マイキッチン」は自分の調理環境を登録しておくカード。フロントはカードを押すと
-`tools`（持っている器具で作りやすい順）と `servings` を付けて `/api/recipes/search` を呼ぶ。
+`tools`（持っている器具と一致する順）と `servings` を付けて `/api/recipes/search` を呼ぶ。
 Dolt にはコミットしない（`dolt_ignore`）。
 
 ボディ（POST / PUT 共通）:
@@ -651,7 +651,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 | --- | --- |
 | `GET /api/recipes/home` の `popular_recipes` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順）に最大100件 |
 | `GET /api/recipes/home` の `active_recipes` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順）に最大100件 |
-| `GET /api/recipes/search` の `recipes` | 閲覧者が見られるレシピのうち、下の条件にすべて合うものを、いいねの多い順（同数なら更新日時の新しい順）。`tools` を付けたときは、足りない器具の少ない順が先 |
+| `GET /api/recipes/search` の `recipes` | 閲覧者が見られるレシピのうち、下の条件にすべて合うものを、いいねの多い順（同数なら更新日時の新しい順）。`tools` を付けたときは、一致した器具の多い順、次にほかの器具の少ない順が先 |
 | `GET /api/recipes/mine` | `public_recipes` / `private_recipes`（自分がオーナーのもの）と `shared_recipes`（共同編集者になっているもの）。それぞれ更新日時の新しい順 |
 
 `GET /api/recipes/search` は `{ "ok": true, "data": { "recipes": [...], "users": [...] } }` で、`users` には `q` を名前に含む
@@ -660,7 +660,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 | クエリ | 条件 |
 | --- | --- |
 | `q` | タイトル・説明・オーナーのユーザー名・材料名のどれかに含む（100文字まで） |
-| `tools` | カンマ区切りの、持っている器具名。1つでも使うレシピを、これ以外の器具が少ない順に出す。足りない器具は各レシピの `missing_tools` に入る。器具を書いていないレシピは出てこない |
+| `tools` | カンマ区切りの器具名。1つでも使うレシピを、一致した数の多い順に出す。この中でレシピが使わないものは、各レシピの `missing_tools` に入る。器具を書いていないレシピは出てこない |
 | `tool` | 器具名を1つ。繰り返して書ける（`tool=鍋&tool=IH`）。名前にカンマが入っていても区切らない。`tools` と合わせて使う |
 | `servings` | 人数（1〜99）がちょうど同じ |
 | `limit` | 1〜100、デフォルト50 |

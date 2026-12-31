@@ -417,7 +417,7 @@ async function searchRecipes(query, viewerId = null) {
         data: {
             recipes: recipeRows.map((row) => ({
                 ...toRecipe(row, viewerId),
-                missing_tools: toolsById.get(row.recipe_id)?.tools.filter((tool) => !tools.includes(tool)) ?? []
+                missing_tools: tools.filter((tool) => !toolsById.get(row.recipe_id).tools.includes(tool))
             })),
             users: userSearch.data
         }
