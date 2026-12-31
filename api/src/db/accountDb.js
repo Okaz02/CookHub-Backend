@@ -184,8 +184,10 @@ async function listAccountStats(userIds, viewerId = null) {
             (SELECT COUNT(*) FROM recipes WHERE owner_id = a.user_id AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
             (SELECT COUNT(*) FROM recipe_stars s JOIN recipes r ON r.recipe_id = s.recipe_id
               WHERE r.owner_id = a.user_id AND r.visibility = 'public') AS stars_received,
-            (SELECT COUNT(*) FROM account_follows WHERE followee_id = a.user_id) AS followers_count,
-            (SELECT COUNT(*) FROM account_follows WHERE follower_id = a.user_id) AS following_count,
+            (SELECT COUNT(*) FROM account_follows f JOIN accounts follower ON follower.user_id = f.follower_id
+              WHERE f.followee_id = a.user_id AND follower.is_active) AS followers_count,
+            (SELECT COUNT(*) FROM account_follows f JOIN accounts followee ON followee.user_id = f.followee_id
+              WHERE f.follower_id = a.user_id AND followee.is_active) AS following_count,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'merged') AS proposals_merged,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'closed') AS proposals_closed,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'open') AS proposals_open,

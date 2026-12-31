@@ -19,6 +19,7 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
     await app.save(leaver, { id: leaversFork.id, title: '去った人のアレンジ', servings: 5 });
     const leaversProposal = await app.propose(leaver, leaversFork.id, { title: '味を変えたい' });
     await app.call('POST', '/users/leaver/follow', { token: reader.token });
+    await app.call('POST', '/users/reader/follow', { token: leaver.token });
     const lists = [
         '/recipes/home#popular_recipes', '/recipes/home#active_recipes', '/recipes/home#feed_events', `/recipes/search?q=${encodeURIComponent('去った人')}`,
         '/recipes/search?q=leaver', `/recipes/setup-tags?q=${encodeURIComponent('去った人')}`,
@@ -54,6 +55,14 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
         assert.equal((await app.call('POST', `/recipes/${saved.id}/fork`, { token: reader.token })).status, 404);
         const { data } = (await get(`/recipes/${target.id}`, reader)).body;
         assert.deepEqual([data.arrangements_count, data.arrangements, data.pull_requests[0].source_recipe_id], [0, [], leaversFork.id]);
+    });
+
+    await t.test('フォローの人数は、一覧に出る人の数と同じになる', async () => {
+        const { data } = (await get('/users/reader')).body;
+        assert.deepEqual([data.followers_count, data.following_count], [0, 0]);
+        for (const list of ['followers', 'following']) {
+            assert.deepEqual((await get(`/users/reader/${list}`)).body.data, [], list);
+        }
     });
 
     await t.test('アレンジは残り、元の名前だけ消える', async () => {
