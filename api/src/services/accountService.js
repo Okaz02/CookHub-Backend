@@ -188,14 +188,16 @@ async function loginAccount(payload) {
 
 async function getAccountBySession(token) {
     const tokenHash = sha256(token);
-    const account = await getAccountByTokenHash(tokenHash);
+    const session = await getAccountByTokenHash(tokenHash);
 
-    if (!account || !account.is_active) {
+    if (!session?.account.is_active) {
         throw httpError(401, 'トークンが無効です');
     }
 
-    await touchAccessToken(tokenHash);
-    return account;
+    if (session.isTouchDue) {
+        await touchAccessToken(tokenHash);
+    }
+    return session.account;
 }
 
 async function logoutAccount(token) {

@@ -142,23 +142,22 @@ async function deleteExpiredAccessTokens(userId) {
 
 async function getAccountByTokenHash(tokenHash) {
     const [rows] = await pool.execute(
-        `SELECT ${ACCOUNT_COLUMNS}
+        `SELECT ${ACCOUNT_COLUMNS},
+                (t.last_used_at IS NULL OR t.last_used_at < NOW() - INTERVAL ${TOKEN_TOUCH_INTERVAL_HOURS} HOUR) AS is_touch_due
          FROM auth_tokens t
          JOIN accounts a ON a.user_id = t.user_id
          WHERE t.token_hash = ? AND t.expires_at > NOW()`,
         [tokenHash]
     );
-    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
+    if (!rows[0]) {
+        return null;
+    }
+    const { is_touch_due: isTouchDue, ...account } = rows[0];
+    return { account: withoutExternalAvatar(account), isTouchDue: Boolean(isTouchDue) };
 }
 
 async function touchAccessToken(tokenHash) {
-    await pool.execute(
-        `UPDATE auth_tokens
-         SET last_used_at = NOW()
-         WHERE token_hash = ?
-           AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL ${TOKEN_TOUCH_INTERVAL_HOURS} HOUR)`,
-        [tokenHash]
-    );
+    await pool.execute('UPDATE auth_tokens SET last_used_at = NOW() WHERE token_hash = ?', [tokenHash]);
 }
 
 const PROFILE_FIELDS = ['avatar_url', 'bio'];
