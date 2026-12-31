@@ -5,6 +5,7 @@ const { normalizeUnit } = require('../services/foodTable');
 
 const TEXT_COLUMN_BYTES = 65535;
 const MAX_LINES = 200;
+const MAX_TOOLS = 30;
 const MAX_EDITED_LINES = 1000;
 
 // "少々" and "適量" are amounts in themselves.
@@ -100,7 +101,7 @@ const recipeFields = {
     description: optionalText(),
     thumbnail: optionalImageUrl(),
     servings: servings(),
-    tools: v.optional(textList(30)),
+    tools: v.optional(textList(MAX_TOOLS)),
     ingredients: v.optional(v.pipe(v.array(ingredientSchema), v.maxLength(MAX_LINES))),
     steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES)))
 };
@@ -183,7 +184,7 @@ const searchQuerySchema = v.pipe(
             v.pipe(
                 v.union([v.string(), v.array(v.string())]),
                 v.transform((value) => [value].flat()),
-                textList(30)
+                textList(MAX_TOOLS)
             ),
             () => []
         ),
@@ -269,6 +270,7 @@ const collaboratorParamsSchema = v.object({
 
 module.exports = {
     MAX_LINES,
+    MAX_TOOLS,
     editableAmountsSchema,
     savedRecipeIdSchema,
     changeNoteSchema,

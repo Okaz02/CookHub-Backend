@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
 const { lockRecipe } = require('./transaction');
-const { MAX_LINES } = require('../schemas/recipeSchemas');
+const { MAX_LINES, MAX_TOOLS } = require('../schemas/recipeSchemas');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { concurrencyGate } = require('../utils/concurrencyGate');
 const { commitAuthor, commitAs, isAutoCommitEnabled } = require('../clients/doltClient');
@@ -446,6 +446,9 @@ async function readMergedContent(executor, fork) {
     if (Math.max(ingredients.length, steps.length) > MAX_LINES) {
         return { status: 'too-long' };
     }
+    if (tools.length > MAX_TOOLS) {
+        return { status: 'too-many-tools' };
+    }
     const changedLines = Object.entries({ ingredients, steps })
         .filter(([key]) => changes[key].length > 0)
         .map(([key, lines]) => [key, arrangeLikeFork(lines, {
@@ -462,7 +465,7 @@ const enterMerge = concurrencyGate({ total: 4, perKey: 1, waitingPerKey: 10 });
  * The merge is committed only if beforeCommit succeeds; otherwise it is discarded.
  * Both recipes stay locked meanwhile, and the fork must still be at expectedHead.
  *
- * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'too-long'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
+ * @returns {Promise<{status: 'empty'} | {status: 'moved'} | {status: 'too-long'} | {status: 'too-many-tools'} | {status: 'conflict', conflicts: object[]} | {status: 'merged', commit: string}>}
  */
 async function mergeFork(merge) {
     const leave = await enterMerge(merge.mergerId);

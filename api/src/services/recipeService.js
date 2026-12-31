@@ -10,6 +10,7 @@ const { findFood, parseAmountText, formatAmountText } = require('./foodTable');
 const { toChangeSections } = require('./recipeChanges');
 const {
     MAX_LINES,
+    MAX_TOOLS,
     editableAmountsSchema,
     savedRecipeIdSchema,
     changeNoteSchema,
@@ -957,6 +958,9 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     }
     if (result.status === 'too-long') {
         throw httpError(409, `取り込むと材料か手順が${MAX_LINES}行を超えます。レシピを短くしてから取り込んでください`);
+    }
+    if (result.status === 'too-many-tools') {
+        throw httpError(409, `取り込むと器具が${MAX_TOOLS}個を超えます。器具を減らしてから取り込んでください`);
     }
     if (result.status === 'conflict') {
         const error = httpError(409, '提案とあなたの変更が同じ箇所でぶつかっています。レシピを編集して調整してください');
