@@ -21,7 +21,7 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
     await app.call('POST', '/users/leaver/follow', { token: reader.token });
     const lists = [
         '/recipes/home#popular_recipes', '/recipes/home#active_recipes', '/recipes/home#feed_events', `/recipes/search?q=${encodeURIComponent('去った人')}`,
-        '/recipes/search?q=leaver', `/recipes/setup-tags?q=${encodeURIComponent('去った人')}`, `/recipes/ingredients?q=${encodeURIComponent('去った人')}`,
+        '/recipes/search?q=leaver', `/recipes/setup-tags?q=${encodeURIComponent('去った人')}`,
         `/recipes/${fork.id}`, `/recipes/${fork.id}/commits`, `/recipes/${fork.id}/family`, `/recipes/${target.id}/family`
     ];
     const shownNames = async (path) => {
@@ -45,6 +45,8 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
         for (const path of lists) {
             assert.deepEqual(await shownNames(path), [], path);
         }
+        // Answers from the food table alone, so it never carries a name out of anyone's recipe.
+        assert.deepEqual((await get(`/recipes/ingredients?q=${encodeURIComponent('去った人の芋')}`, reader)).body.data, { registered: false });
         for (const path of ['', '/commits', '/family']) {
             assert.equal((await get(`/recipes/${saved.id}${path}`, reader)).status, 404, path);
         }
