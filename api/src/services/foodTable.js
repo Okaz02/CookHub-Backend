@@ -252,9 +252,12 @@ function scaleIngredient(item, ratio, { grams = false } = {}) {
     }
     const scaled = value * ratio;
     if (definition?.group === 'weight') {
-        return definition.name === 'kg' && scaled < 1
+        if (unit !== 'kg') {
+            return { ...item, amount: roundGrams(scaled), unit };
+        }
+        return scaled < 1
             ? { ...item, amount: roundGrams(scaled * 1000), unit: 'g' }
-            : { ...item, amount: definition.name === 'kg' ? round(scaled, 2) : roundGrams(scaled), unit };
+            : { ...item, amount: round(scaled, 2), unit };
     }
     if (definition?.group === 'volume') {
         return { ...item, ...roundVolume(scaled * definition.factor, unit) };
