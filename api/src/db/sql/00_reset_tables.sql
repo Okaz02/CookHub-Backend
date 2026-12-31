@@ -2,6 +2,8 @@ USE cookhub;
 
 DROP TABLE IF EXISTS rate_limit_hits;
 DROP TABLE IF EXISTS auth_tokens;
+DROP TABLE IF EXISTS pending_registrations;
+DROP TABLE IF EXISTS password_resets;
 DROP TABLE IF EXISTS account_credentials;
 DROP TABLE IF EXISTS account_follows;
 DROP TABLE IF EXISTS account_kitchens;

@@ -100,7 +100,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 
 ```
 00_reset_tables.sql           既存テーブルを落とす
-01_init_accounts.sql          accounts / account_credentials / auth_tokens / account_follows / account_kitchens / rate_limit_hits / uploads
+01_init_accounts.sql          accounts / account_credentials / pending_registrations / password_resets / auth_tokens / account_follows / account_kitchens / rate_limit_hits / uploads
 02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_commits / recipe_issues /
                               recipe_pull_request_comments
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
@@ -132,6 +132,8 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | --- | --- |
 | `accounts` | アカウント本体（ユーザー名・メールアドレス・`avatar_url`） |
 | `account_credentials` | パスワードの bcrypt ハッシュ |
+| `pending_registrations` | メールアドレスの確認が済んでいない登録（ID と確認コードはハッシュで持つ）。確認が済むと `accounts` に移る |
+| `password_resets` | パスワード再設定の確認コード（ID とコードはハッシュで持つ）。1人1件 |
 | `auth_tokens` | アクセストークンの SHA-256 ハッシュと有効期限 |
 | `account_follows` | フォロー関係（`follower_id` と `followee_id` の組） |
 | `account_kitchens` | ユーザーが登録した「マイキッチン」（名前・人数・器具）。検索の絞り込みに使う |
@@ -249,6 +251,14 @@ S3_PUBLIC_URL=https://img.example.com   # 任意。返すURLの先頭。デフ�
 S3_CREATE_BUCKET=true        # 任意。起動時にバケットが無ければ作り、公開読み取りのポリシーを付ける
 UPLOAD_MAX_BYTES=5242880     # 任意。画像1枚の上限（バイト。デフォルト 5MB）
 UPLOAD_ACCOUNT_BYTES=2147483648   # 任意。1人が保存できる画像の合計（バイト。デフォルト 2GB）
+
+# 確認コードのメール（SMTP）。SMTP_HOST と MAIL_FROM がそろっていないと、登録は 503 になり、
+# パスワード再設定のメールは送られない
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587                # 任意 (デフォルト: 587)。465 なら最初から TLS でつなぐ
+SMTP_USER=xxxxx              # 任意。認証の要らないサーバーなら書かない
+SMTP_PASSWORD=xxxxx
+MAIL_FROM="CookHub <no-reply@example.com>"
 ```
 
 ```bash
@@ -267,14 +277,14 @@ DOLT_INTEGRATION=1 DOLT_HOST=127.0.0.1 DOLT_PORT=3306 DOLT_USER=xxxxx DOLT_PASSW
 
 ## 認証
 
-`register` / `login` で発行されたトークンを `Authorization` ヘッダーに載せる。
+`register/verify` / `login` で発行されたトークンを `Authorization` ヘッダーに載せる。
 
 ```
 Authorization: Bearer <token>
 ```
 
 Web版は XSS でトークンを盗まれないよう、トークンを JavaScript から読めない Cookie で扱う。
-`register` / `login` に `X-CookHub-Client: web` ヘッダーを付けると、トークンはボディに入らず
+`register/verify` / `login` に `X-CookHub-Client: web` ヘッダーを付けると、トークンはボディに入らず
 `cookhub_session`（`HttpOnly` / `Secure` / `SameSite`、`Path=/api`）として返る。
 Cookie で認証するリクエストには毎回 `X-CookHub-Client: web` が必要で、無ければ `403` になる
 （他サイトからはこのヘッダーを付けたリクエストを CORS の許可無しに送れないため、CSRF を防げる）。
@@ -290,7 +300,9 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | エンドポイント | 制限 |
 | --- | --- |
 | `login` | 15分あたり、IPごとに10回。ほかに、ユーザー名ごとに失敗100回 |
-| `register` | 15分あたり、IPごとに5回 |
+| `register` | 15分あたり、IPごとに5回。ほかに、1時間あたり、メールアドレスごとに5回 |
+| `password-reset` | 15分あたり、IPごとに5回。ほかに、1日あたり、メールアドレスごとに10回 |
+| `register/verify`・`password-reset/confirm` | 15分あたり、IPごとに合わせて30回。ほかに、1時間あたり、1つの確認コードにつき5回 |
 | `uploads/images` | 1時間あたり、ユーザーごとに100回 |
 | レシピの保存・フォーク・復元・削除・提案の取り込み | 1時間あたり、ユーザーごとに合わせて300回 |
 | 提案・コメント・Issue の作成、共同編集者の追加 | 1時間あたり、ユーザーごとに合わせて120回 |
@@ -332,7 +344,7 @@ IPv6 は /64 を1つのIPとして数える。
 | --- | --- |
 | 必須 | トークンが無い／無効なら `401` を返し、処理に入らない（レシピや提案があるかどうかも調べない） |
 | 任意 | トークンがあれば閲覧者として扱う。無ければ未ログイン扱いで続行する（トークンを渡したのに無効な場合は `401`） |
-| 不要 | `register` / `login` のみ |
+| 不要 | `register` / `register/verify` / `login` / `password-reset` / `password-reset/confirm` のみ |
 
 ## API一覧
 
@@ -341,7 +353,10 @@ IPv6 は /64 を1つのIPとして数える。
 
 | メソッド | パス | 認証 | ボディ | 概要 |
 | --- | --- | --- | --- | --- |
-| POST | `/api/accounts/register` | 不要 | 必須 `username` `email` `password` | アカウント作成 + トークン発行 |
+| POST | `/api/accounts/register` | 不要 | 必須 `username` `email` `password` | 登録の受け付け + 確認コードのメール |
+| POST | `/api/accounts/register/verify` | 不要 | 必須 `registration_id` `code` | アカウント作成 + トークン発行 |
+| POST | `/api/accounts/password-reset` | 不要 | 必須 `email` | パスワード再設定の確認コードのメール |
+| POST | `/api/accounts/password-reset/confirm` | 不要 | 必須 `reset_id` `code` `password` | パスワードの再設定 |
 | POST | `/api/accounts/login` | 不要 | 必須 `username` `password` | ログイン + トークン発行 |
 | GET | `/api/accounts/session` | 必須 | なし | ログイン状態の確認 |
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
@@ -410,9 +425,46 @@ IPv6 は /64 を1つのIPとして数える。
 `email` はメールアドレスの形式で255文字まで、`password` は8文字以上72バイトまで
 （日本語は1文字3バイト。bcrypt が73バイト目以降を見ないため、黙って切り捨てずに弾く）。
 
-- `201`: 作成されたアカウント情報 + `token`
+この時点ではアカウントを作らず、6桁の確認コードを `email` に送る。
+
+- `202`: `registration_id`（確認のときに送り返す。コードは15分間使える）
 - `400`: 必須項目不足・形式違い
 - `409`: username/email が既に使われている
+- `503`: メールを送る設定がされていない
+
+### POST /api/accounts/register/verify
+
+```json
+{ "registration_id": "string", "code": "123456" }
+```
+
+コードはその `registration_id` に送ったものだけが通る。同じメールアドレスへの別の登録のコードは使えない。
+
+- `201`: 作成されたアカウント情報 + `token`
+- `400`: コードが違う・期限切れ・確認済み
+- `409`: 確認までの間に username/email が使われた
+
+### POST /api/accounts/password-reset
+
+```json
+{ "email": "string" }
+```
+
+登録の無いメールアドレスでも同じ返事をする（登録の有無を外から調べられないようにするため）。
+メールは返事のあとに送り、失敗はサーバーのログに出す。
+
+- `202`: `reset_id`（再設定のときに送り返す。コードは15分間使え、新しいコードを送ると前のものは使えない）
+
+### POST /api/accounts/password-reset/confirm
+
+```json
+{ "reset_id": "string", "code": "123456", "password": "string" }
+```
+
+パスワードを変え、そのアカウントのトークンをすべて無効にする（ほかの端末もログアウトされる）。
+
+- `200`: `{ "ok": true }`
+- `400`: コードが違う・期限切れ・使用済み、`password` の形式違い
 
 ### POST /api/accounts/login
 

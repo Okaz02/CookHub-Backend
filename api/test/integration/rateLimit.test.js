@@ -37,7 +37,7 @@ test('回数制限', { skip }, async (t) => {
             });
             statuses.push(status);
         }
-        assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429]);
+        assert.deepEqual(statuses, [202, 202, 202, 202, 202, 429]);
     });
 
     await t.test('多くの IP から1つのアカウントを試すと、アカウントごとの上限で止まる', async () => {

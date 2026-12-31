@@ -6,6 +6,8 @@ REPLACE INTO dolt_ignore (pattern, ignored) VALUES
     ('account_follows', true),
     ('account_kitchens', true),
     ('auth_tokens', true),
+    ('pending_registrations', true),
+    ('password_resets', true),
     ('rate_limit_hits', true),
     ('uploads', true),
     ('recipes', true),

@@ -2,7 +2,6 @@ const v = require('valibot');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const {
-    createAccount,
     getAccountCredentialsByUsername,
     insertAccessToken,
     deleteAccessToken,
@@ -22,9 +21,9 @@ const {
     updateKitchen,
     deleteKitchen
 } = require('../db/accountDb');
-const { registerSchema, loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
+const { loginSchema, profileUpdateSchema, kitchenSchema } = require('../schemas/accountSchemas');
 const { userSearchSchema } = require('../schemas/recipeSchemas');
-const { httpError, isDuplicateEntry } = require('../utils/httpError');
+const { httpError } = require('../utils/httpError');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 10;
@@ -44,25 +43,6 @@ async function issueAccessToken(account) {
     await deleteExpiredAccessTokens(account.user_id);
     await insertAccessToken(account.user_id, `cookhub-${Date.now()}`, hashAccessToken(token), config.tokenTtlDays);
     return token;
-}
-
-async function registerAccount(payload) {
-    const { username, email, password } = v.parse(registerSchema, payload);
-
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-
-    let account;
-    try {
-        account = await createAccount(username, email, passwordHash);
-    } catch (error) {
-        if (isDuplicateEntry(error)) {
-            throw httpError(409, 'そのユーザー名またはメールアドレスは既に使われています');
-        }
-        throw error;
-    }
-
-    const token = await issueAccessToken(account);
-    return { ...account, token };
 }
 
 async function loginAccount(payload) {
@@ -184,7 +164,8 @@ module.exports = {
     listConnections,
     updateProfile,
     followAccount,
-    registerAccount,
+    BCRYPT_ROUNDS,
+    issueAccessToken,
     loginAccount,
     getAccountBySession,
     logoutAccount

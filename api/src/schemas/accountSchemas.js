@@ -17,11 +17,30 @@ const usernameSchema = v.pipe(
     v.check((name) => comparableUsername(name).length <= 255, 'at most 255 characters once full-width and combined characters are expanded')
 );
 
+const emailSchema = v.pipe(v.string(), v.maxLength(255), v.email());
+
+// bcrypt ignores bytes past 72.
+const newPasswordSchema = v.pipe(v.string(), v.minLength(8), v.maxBytes(72));
+
 const registerSchema = v.object({
     username: usernameSchema,
-    email: v.pipe(v.string(), v.maxLength(255), v.email()),
-    // bcrypt ignores bytes past 72.
-    password: v.pipe(v.string(), v.minLength(8), v.maxBytes(72))
+    email: emailSchema,
+    password: newPasswordSchema
+});
+
+const verificationCodeSchema = v.pipe(v.string(), v.trim(), v.regex(/^\d{6}$/, 'a 6-digit code'));
+
+const registrationVerificationSchema = v.object({
+    registration_id: v.pipe(v.string(), v.uuid()),
+    code: verificationCodeSchema
+});
+
+const passwordResetRequestSchema = v.object({ email: emailSchema });
+
+const passwordResetSchema = v.object({
+    reset_id: v.pipe(v.string(), v.uuid()),
+    code: verificationCodeSchema,
+    password: newPasswordSchema
 });
 
 const loginSchema = v.object({
@@ -61,6 +80,9 @@ const accessTokenSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/));
 
 module.exports = {
     registerSchema,
+    registrationVerificationSchema,
+    passwordResetRequestSchema,
+    passwordResetSchema,
     loginSchema,
     profileUpdateSchema,
     kitchenSchema,

@@ -29,9 +29,14 @@ test('同時の書き込み', { skip }, async (t) => {
         assert.deepEqual([...new Set(await together(8, (i) => put({ id: recipe.id, title: `t${i}`, tools: [`道具${i}`] })))], [200]);
         assert.deepEqual([...new Set(await together(8, () => put({ title: '新しい', tools: ['初めての道具'] })))], [200]);
         assert.deepEqual([...new Set(await together(8, (i) => app.call('PATCH', '/users/me', { token: owner.token, body: { bio: `b${i}` } })))], [200]);
-        const registered = await together(5, () => app.call('POST', '/accounts/register', {
-            body: { username: 'same-name', email: 'same@example.com', password: 'password1' }
-        }));
+        const verifications = [];
+        for (let i = 0; i < 5; i += 1) {
+            const { body } = await app.call('POST', '/accounts/register', {
+                body: { username: 'same-name', email: 'same@example.com', password: 'password1' }
+            });
+            verifications.push({ registration_id: body.registration_id, code: app.codeSentTo('same@example.com') });
+        }
+        const registered = await together(5, (i) => app.call('POST', '/accounts/register/verify', { body: verifications[i] }));
         assert.deepEqual(registered.toSorted(), [201, 409, 409, 409, 409]);
     });
 
