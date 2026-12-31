@@ -50,9 +50,8 @@ test('同時の書き込み', { skip }, async (t) => {
         await app.admin.query('SELECT GET_LOCK(?, 0)', [lockName]);
         const saves = Array.from({ length: 15 }, (_, i) => app.putRecipe(owner, { id: recipe.id, title: `人気${i}` }));
         await setTimeout(500);
-        const answered = await Promise.race([detailOf(recipe.id).then(() => true), setTimeout(3000, false)]);
+        assert.equal((await detailOf(recipe.id)).title, '人気');
         await app.admin.query('SELECT RELEASE_LOCK(?)', [lockName]);
-        assert.equal(answered, true);
         assert.deepEqual([...new Set((await Promise.all(saves)).map(({ status }) => status))], [200]);
     });
 
