@@ -42,7 +42,7 @@ test('提案の取り込み', { skip }, async (t) => {
         assert.ok(bodies.includes('75度まで加熱する') && bodies.includes('生のまま出す'), bodies.join());
     });
 
-    await t.test('元レシピに無い行の並べ替えは、中身ごと追加として見せる', async () => {
+    await t.test('元レシピから消えた手順は、場所が変わっただけでは戻らず、書き換えたときだけ中身ごと追加として見せる', async () => {
         const target = await app.save(owner, { title: '煮物', steps: [{ body: '切る' }, { body: '煮る' }] });
         const fork = await app.fork(proposer, target.id, { visibility: 'public' });
         const [cut, boil] = fork.steps;
@@ -53,11 +53,14 @@ test('提案の取り込み', { skip }, async (t) => {
         await reviewAndMerge(await app.propose(proposer, fork.id));
         assert.equal((await detailOf(target.id)).steps.length, 2);
 
+        const addedSteps = (reviewed) => stepRows(reviewed).filter((row) => row.diff_type === 'added').map((row) => valueOf(row, 'body').to);
         const forkSteps = (await detailOf(fork.id)).steps;
-        await editSteps(proposer, fork.id, '煮物', [forkSteps[2], forkSteps[0], forkSteps[1]]);
-        const reviewed = await review(await app.propose(proposer, fork.id));
-        const added = stepRows(reviewed).filter((row) => row.diff_type === 'added');
-        assert.deepEqual(added.map((row) => valueOf(row, 'body').to), ['変なリンクを見る']);
+        const { steps: [taste, link, ...rest] } = await editSteps(proposer, fork.id, '煮物', [{ body: '味見する' }, forkSteps[2], forkSteps[0], forkSteps[1]]);
+        assert.deepEqual(addedSteps(await reviewAndMerge(await app.propose(proposer, fork.id))), ['味見する']);
+        assert.equal(await stepsOf(target.id), '味見する/切る/煮る');
+
+        await editSteps(proposer, fork.id, '煮物', [taste, { ...link, body: '変なリンクを開く' }, ...rest]);
+        assert.deepEqual(addedSteps(await review(await app.propose(proposer, fork.id))), ['変なリンクを開く']);
     });
 
     await t.test('足した行と動かした行は、提案した人のレシピで前にある行のうしろに入る', async () => {

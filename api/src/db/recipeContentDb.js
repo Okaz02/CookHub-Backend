@@ -305,6 +305,10 @@ function lineChangesOnTopOf(baseLines, currentLines, rows, columns) {
             const change = onTopOf(baseLine, row, columns);
             return changedColumns(change, columns).length > 0 ? [change] : [];
         }
+        const isOnlyMoved = row.diff_type === 'modified' && changedColumns(row, columns).every((column) => column === 'sort_order');
+        if (isOnlyMoved) {
+            return [];
+        }
         const lineId = takenIds.has(row.to_line_id) ? crypto.randomUUID() : row.to_line_id;
         return [{ ...row, diff_type: 'added', to_line_id: lineId, fork_line_id: row.to_line_id }];
     });
