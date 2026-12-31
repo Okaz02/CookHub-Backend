@@ -4,7 +4,7 @@ const { lockRecipe } = require('./transaction');
 const { MAX_LINES } = require('../schemas/recipeSchemas');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { concurrencyGate } = require('../utils/concurrencyGate');
-const { commitAuthor, commitAs, firstRow, isAutoCommitEnabled } = require('../clients/doltClient');
+const { commitAuthor, commitAs, isAutoCommitEnabled } = require('../clients/doltClient');
 
 const INFO_COLUMNS = ['title', 'description', 'thumbnail', 'servings'];
 // A fork's title names the fork, so it is never proposed back to the parent.
@@ -282,14 +282,6 @@ async function getCommit(recipeId, commitHash) {
     return { ...rows[0], changes };
 }
 
-async function readLines(executor, { table, columns }, recipeId, commitHash) {
-    const [rows] = await executor.query(
-        `SELECT line_id, sort_order, ${columns.join(', ')} FROM ${table}${asOf(commitHash)} WHERE recipe_id = ?`,
-        withAsOf(commitHash, [recipeId])
-    );
-    return new Map(rows.map((row) => [row.line_id, withoutExternalImages(row)]));
-}
-
 function onTopOf(current, row, columns) {
     const changed = changedColumns(row, columns);
     return {
@@ -302,8 +294,10 @@ function onTopOf(current, row, columns) {
 }
 
 function lineChangesOnTopOf(baseLines, currentLines, rows, columns) {
+    const baseLinesById = new Map(baseLines.map((line, index) => [line.id, { ...line, sort_order: index }]));
+    const takenIds = new Set([...baseLines, ...currentLines].map((line) => line.id));
     return rows.flatMap((row) => {
-        const baseLine = baseLines.get(row.from_line_id);
+        const baseLine = baseLinesById.get(row.from_line_id);
         if (row.diff_type === 'removed') {
             return baseLine ? [onTopOf(baseLine, row, columns)] : [];
         }
@@ -311,35 +305,31 @@ function lineChangesOnTopOf(baseLines, currentLines, rows, columns) {
             const change = onTopOf(baseLine, row, columns);
             return changedColumns(change, columns).length > 0 ? [change] : [];
         }
-        const isTaken = baseLines.has(row.to_line_id) || currentLines.has(row.to_line_id);
-        return [{ ...row, diff_type: 'added', to_line_id: isTaken ? crypto.randomUUID() : row.to_line_id }];
+        const lineId = takenIds.has(row.to_line_id) ? crypto.randomUUID() : row.to_line_id;
+        return [{ ...row, diff_type: 'added', to_line_id: lineId, fork_line_id: row.to_line_id }];
     });
 }
 
 // What the fork changed since it last matched its parent, as changes to the parent's version of that time.
 async function readForkChanges(executor, { forkRecipeId, parentRecipeId, baseCommit, headCommit }) {
-    const [changes, parent] = await Promise.all([
+    const [changes, parentBefore, parentNow] = await Promise.all([
         readDiff(executor, forkRecipeId, {
             source: (table) => `DOLT_DIFF(?, ?, '${table}')`,
             sourceParams: [baseCommit, headCommit]
         }),
-        readContent(executor, parentRecipeId, baseCommit)
+        readContent(executor, parentRecipeId, baseCommit),
+        readContent(executor, parentRecipeId)
     ]);
-    const lineChanges = await Promise.all(Object.entries(LINE_TABLES).map(async ([key, spec]) => {
-        const [baseLines, currentLines] = await Promise.all([
-            readLines(executor, spec, parentRecipeId, baseCommit),
-            readLines(executor, spec, parentRecipeId, null)
-        ]);
-        return [key, lineChangesOnTopOf(baseLines, currentLines, changes[key], ['sort_order', ...spec.columns])];
-    }));
     return {
         info: changes.info
-            .map(({ from_title, to_title, ...row }) => onTopOf(parent, row, MERGEABLE_INFO_COLUMNS))
+            .map(({ from_title, to_title, ...row }) => onTopOf(parentBefore, row, MERGEABLE_INFO_COLUMNS))
             .filter((row) => changedColumns(row, MERGEABLE_INFO_COLUMNS).length > 0),
         tools: changes.tools.filter((row) => (
-            row.diff_type === 'removed' ? parent.tools.includes(row.from_name) : !parent.tools.includes(row.to_name)
+            row.diff_type === 'removed' ? parentBefore.tools.includes(row.from_name) : !parentBefore.tools.includes(row.to_name)
         )),
-        ...Object.fromEntries(lineChanges)
+        ...Object.fromEntries(Object.entries(LINE_TABLES).map(([key, { columns }]) => (
+            [key, lineChangesOnTopOf(parentBefore[key], parentNow[key], changes[key], ['sort_order', ...columns])]
+        )))
     };
 }
 
@@ -358,77 +348,117 @@ function changedColumns(row, columns) {
     return columns.filter((column) => !sameValue(row[`from_${column}`], row[`to_${column}`]));
 }
 
-async function applyLineChanges(connection, recipeId, { table, columns }, rows) {
-    const removedIds = rows.filter((row) => row.diff_type === 'removed').map((row) => row.from_line_id);
-    if (removedIds.length > 0) {
-        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id IN (?)`, [recipeId, removedIds]);
-    }
-    const allColumns = ['sort_order', ...columns];
-    // An unchanged column must keep the parent's own value, so rows are written together only when the same columns changed.
-    const rowsByAssignments = Map.groupBy(
-        rows.filter((row) => row.diff_type !== 'removed' && changedColumns(row, allColumns).length > 0),
-        (row) => changedColumns(row, allColumns).map((column) => `${column} = VALUES(${column})`).join(', ')
-    );
-    await Promise.all([...rowsByAssignments].map(([assignments, changedRows]) => connection.query(
-        `INSERT INTO ${table} (recipe_id, line_id, ${allColumns.join(', ')})
-         VALUES ?
-         ON DUPLICATE KEY UPDATE ${assignments}`,
-        [changedRows.map((row) => [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])])]
-    )));
+function changedValues(row, columns) {
+    return Object.fromEntries(changedColumns(row, columns).map((column) => [column, row[`to_${column}`]]));
 }
 
-async function applyToolChanges(connection, recipeId, rows) {
+function withLineChanges(lines, rows, { columns }) {
+    const linesById = new Map(lines.map((line) => [line.id, line]));
+    rows.forEach((row) => {
+        if (row.diff_type === 'removed') {
+            linesById.delete(row.from_line_id);
+        } else if (row.diff_type === 'added' || linesById.has(row.to_line_id)) {
+            linesById.set(row.to_line_id, { ...linesById.get(row.to_line_id), ...changedValues(row, columns), id: row.to_line_id });
+        }
+    });
+    return [...linesById.values()];
+}
+
+function withToolChanges(tools, rows) {
     const removedNames = rows.filter((row) => row.diff_type === 'removed').map((row) => row.from_name);
     const addedNames = rows.filter((row) => row.diff_type === 'added').map((row) => row.to_name);
-    if (removedNames.length > 0) {
-        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name IN (?)', [recipeId, removedNames]);
-    }
-    if (addedNames.length > 0) {
-        // A proposal made before the merge may still add a 'heat' row; it lands as a tool.
-        await connection.query(
-            'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES ?',
-            [addedNames.map((name) => [recipeId, TOOL_KIND, name])]
-        );
-    }
+    return [...new Set([...tools.filter((name) => !removedNames.includes(name)), ...addedNames])];
 }
 
-async function applyInfoChanges(connection, recipeId, [row]) {
-    const changed = row && row.diff_type !== 'removed' ? changedColumns(row, MERGEABLE_INFO_COLUMNS) : [];
-    if (changed.length > 0) {
-        await connection.query(
-            `UPDATE recipe_contents SET ${changed.map((column) => `${column} = ?`).join(', ')} WHERE recipe_id = ?`,
-            [...changed.map((column) => row[`to_${column}`]), recipeId]
-        );
+function withForkChanges(content, { info: [infoRow], tools, ingredients, steps }) {
+    return {
+        ...content,
+        ...(infoRow && changedValues(infoRow, MERGEABLE_INFO_COLUMNS)),
+        tools: withToolChanges(content.tools, tools),
+        ingredients: withLineChanges(content.ingredients, ingredients, LINE_TABLES.ingredients),
+        steps: withLineChanges(content.steps, steps, LINE_TABLES.steps)
+    };
+}
+
+function clashesWith(current, row, columns) {
+    const isChangedByOwner = (column) => !sameValue(current[column], row[`from_${column}`]);
+    if (row.diff_type === 'added') {
+        return false;
     }
-}
-
-async function applyChanges(connection, recipeId, changes) {
-    await applyInfoChanges(connection, recipeId, changes.info);
-    await applyToolChanges(connection, recipeId, changes.tools);
-    await applyLineChanges(connection, recipeId, LINE_TABLES.ingredients, changes.ingredients);
-    await applyLineChanges(connection, recipeId, LINE_TABLES.steps, changes.steps);
-}
-
-async function hasTooManyLines(connection, recipeId) {
-    const [[counts]] = await connection.query(
-        `SELECT (SELECT COUNT(*) FROM recipe_ingredients WHERE recipe_id = ?) AS ingredients_count,
-                (SELECT COUNT(*) FROM recipe_steps WHERE recipe_id = ?) AS steps_count`,
-        [recipeId, recipeId]
+    if (row.diff_type === 'removed') {
+        return current !== undefined && columns.some(isChangedByOwner);
+    }
+    const changed = changedColumns(row, columns);
+    return changed.length > 0 && (
+        current === undefined || changed.some((column) => isChangedByOwner(column) && !sameValue(current[column], row[`to_${column}`]))
     );
-    return Math.max(counts.ingredients_count, counts.steps_count) > MAX_LINES;
 }
 
-async function readConflicts(connection) {
-    const [tables] = await connection.query('SELECT `table`, num_conflicts FROM dolt_conflicts');
-    return tables.map((row) => ({ table: row.table, count: Number(row.num_conflicts) }));
+function listConflicts(content, changes) {
+    const clashingLines = Object.entries(LINE_TABLES).map(([key, { table, columns }]) => {
+        const linesById = new Map(content[key].map((line) => [line.id, line]));
+        return { table, count: changes[key].filter((row) => clashesWith(linesById.get(row.from_line_id), row, columns)).length };
+    });
+    const clashingInfo = changes.info.filter((row) => clashesWith(content, row, MERGEABLE_INFO_COLUMNS));
+    return [{ table: VERSIONED_TABLES.info.table, count: clashingInfo.length }, ...clashingLines].filter(({ count }) => count > 0);
+}
+
+function longestSharedOrder(idsBefore, idsAfter) {
+    const longest = (lists) => lists.reduce((best, list) => (list.length > best.length ? list : best), []);
+    const placesBefore = new Map(idsBefore.map((id, place) => [id, place]));
+    const lists = [];
+    idsAfter.filter((id) => placesBefore.has(id)).forEach((id) => {
+        const listsBeforeId = lists.filter((list) => placesBefore.get(list.at(-1)) < placesBefore.get(id));
+        lists.push([...longest(listsBeforeId), id]);
+    });
+    return longest(lists);
+}
+
+function arrangeLikeFork(lines, { parentLines, forkLinesBefore, forkLines, rows }) {
+    const idsOf = (rowsWithId) => rowsWithId.map(({ id }) => id);
+    const newIds = new Map(rows.filter((row) => row.diff_type === 'added').map((row) => [row.fork_line_id, row.to_line_id]));
+    const forkIds = idsOf(forkLines).map((id) => newIds.get(id) ?? id);
+    const unmovedIds = longestSharedOrder(idsOf(forkLinesBefore), forkIds);
+    const order = idsOf(parentLines).filter((id) => unmovedIds.includes(id) || !forkIds.includes(id));
+    forkIds.forEach((id, index) => {
+        if (!order.includes(id)) {
+            order.splice(order.indexOf(forkIds[index - 1]) + 1, 0, id);
+        }
+    });
+    return lines.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+
+async function readMergedContent(executor, fork) {
+    const [changes, parent, forkBefore, forkNow] = await Promise.all([
+        readForkChanges(executor, fork),
+        readContent(executor, fork.parentRecipeId),
+        readContent(executor, fork.forkRecipeId, fork.baseCommit),
+        readContent(executor, fork.forkRecipeId, fork.headCommit)
+    ]);
+    if (!hasChanges(changes)) {
+        return { status: 'empty' };
+    }
+    const conflicts = listConflicts(parent, changes);
+    if (conflicts.length > 0) {
+        return { status: 'conflict', conflicts };
+    }
+    const { tools, ingredients, steps, ...info } = withForkChanges(parent, changes);
+    if (Math.max(ingredients.length, steps.length) > MAX_LINES) {
+        return { status: 'too-long' };
+    }
+    const changedLines = Object.entries({ ingredients, steps })
+        .filter(([key]) => changes[key].length > 0)
+        .map(([key, lines]) => [key, arrangeLikeFork(lines, {
+            parentLines: parent[key], forkLinesBefore: forkBefore[key], forkLines: forkNow[key], rows: changes[key]
+        })]);
+    return { content: { ...info, ...(changes.tools.length > 0 && { tools }), ...Object.fromEntries(changedLines) } };
 }
 
 const enterMerge = concurrencyGate({ total: 4, perKey: 1, waitingPerKey: 10 });
 
 /**
  * Merges a fork into its parent with DOLT_MERGE. The fork's changes since baseCommit are
- * replayed onto the parent's rows on a short-lived branch rooted at baseCommit, so Dolt
- * performs the three-way merge against the parent's own edits. The branch is always deleted.
+ * applied to the parent's current content on a short-lived branch, which is always deleted.
  * The merge is committed only if beforeCommit succeeds; otherwise it is discarded.
  * Both recipes stay locked meanwhile, and the fork must still be at expectedHead.
  *
@@ -463,41 +493,28 @@ async function mergeForkOnce({
         if (!forkRows[0] || forkHead?.commit_hash !== expectedHead) {
             return { status: 'moved' };
         }
-        const baseCommit = forkRows[0].base_commit;
-        const changes = await readForkChanges(connection, { forkRecipeId, parentRecipeId, baseCommit, headCommit: expectedHead });
-        if (!hasChanges(changes)) {
-            return { status: 'empty' };
+        const { content, ...refusal } = await readMergedContent(connection, {
+            forkRecipeId, parentRecipeId, baseCommit: forkRows[0].base_commit, headCommit: expectedHead
+        });
+        if (!content) {
+            return refusal;
         }
-        const proposerAuthor = commitAuthor(proposerId);
-        const mergerAuthor = commitAuthor(mergerId);
 
-        await connection.query('CALL DOLT_BRANCH(?, ?)', [branch, baseCommit]);
+        await connection.query('CALL DOLT_BRANCH(?)', [branch]);
         branchCreated = true;
 
         await connection.query(`USE \`${databaseName}/${branch}\``);
         await connection.beginTransaction();
-        await applyChanges(connection, parentRecipeId, changes);
-        const proposalCommit = await commitAs(connection, proposalMessage, proposerAuthor);
+        await updateContent(connection, parentRecipeId, content);
+        const proposalCommit = await commitAs(connection, proposalMessage, commitAuthor(proposerId), { isEmptyAllowed: true });
         await connection.commit();
         await connection.query(`USE \`${databaseName}\``);
 
         // --no-commit keeps the merge inside this transaction so ROLLBACK can still discard it.
         await connection.query('SET autocommit = 0');
-        const [mergeResult] = await connection.query("CALL DOLT_MERGE(?, '--no-ff', '--no-commit')", [branch]);
-        if (Number(firstRow(mergeResult).conflicts) > 0) {
-            const conflicts = await readConflicts(connection);
-            await connection.query('ROLLBACK');
-            return { status: 'conflict', conflicts };
-        }
-
-        if (await hasTooManyLines(connection, parentRecipeId)) {
-            await connection.query('ROLLBACK');
-            return { status: 'too-long' };
-        }
-
-        await clearExternalImages(connection, parentRecipeId);
+        await connection.query("CALL DOLT_MERGE(?, '--no-ff', '--no-commit')", [branch]);
         await beforeCommit(connection);
-        const commit = await commitAs(connection, message, mergerAuthor);
+        const commit = await commitAs(connection, message, commitAuthor(mergerId), { isEmptyAllowed: true });
         await afterCommit(connection, commit, proposalCommit);
         await connection.query('COMMIT');
         return { status: 'merged', commit };

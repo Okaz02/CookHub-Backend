@@ -16,12 +16,12 @@ function commitAuthor(userId) {
     return `${name} <${name}@users.cookhub.local>`;
 }
 
-async function commitAs(connection, message, author) {
+async function commitAs(connection, message, author, { isEmptyAllowed = false } = {}) {
     if (!isAutoCommitEnabled()) {
         return null;
     }
     const [result] = await connection.query(
-        "CALL DOLT_COMMIT('-A', '--skip-empty', '--author', ?, '-m', ?)",
+        `CALL DOLT_COMMIT('-A', '${isEmptyAllowed ? '--allow-empty' : '--skip-empty'}', '--author', ?, '-m', ?)`,
         [author, message]
     );
     return firstRow(result)?.hash || null;
@@ -33,4 +33,4 @@ async function commitInTransaction(connection, message, userId) {
     return commitAs(connection, message, commitAuthor(userId));
 }
 
-module.exports = { commitAuthor, commitAs, commitInTransaction, firstRow, isAutoCommitEnabled };
+module.exports = { commitAuthor, commitAs, commitInTransaction, isAutoCommitEnabled };

@@ -1,7 +1,7 @@
 USE cookhub;
 
--- Versioned tables. line_id is shared between a recipe and its forks so that Dolt
--- can match rows across them when a proposal is merged.
+-- Versioned tables. line_id is shared between a recipe and its forks so that
+-- rows can be matched across them when a proposal is merged.
 CREATE TABLE recipe_contents (
     recipe_id   INT          NOT NULL,
     title       VARCHAR(255) NOT NULL,
