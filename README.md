@@ -13,6 +13,7 @@ cookhub/
 ├── dolt/data/           # Dolt のデータ (docker volume)
 └── api/                 # Node.js (Express) API サーバー
     ├── server.js         # エントリポイント（起動時に残った merge-* ブランチの掃除・バケット準備）
+    ├── openapi.yaml      # API の仕様（テストでレスポンスと照らし合わせる）
     ├── test/             # node:test の自動テスト（integration/ は実際の Dolt に対して動かす）
     └── src/
         ├── app.js            # Express アプリ定義・エラーハンドラ
@@ -235,11 +236,13 @@ DOLT_USER=cookhub
 DOLT_PASSWORD=xxxxx          # プロジェクト直下の .env の DOLT_PASSWORD と同じ値
 DOLT_DATABASE=cookhub
 DOLT_AUTO_COMMIT=true        # レシピの中身を書き換えるたびにDoltコミットを作る
+DOLT_COMMIT_AUTHOR="cookhub-api <api@cookhub.local>"   # 任意。利用者の操作でないコミットの作者 (デフォルト: 左の値)
 PORT=3001                    # 任意 (デフォルト: 3001)
 HOST=127.0.0.1               # 任意。待ち受けるアドレス。未指定なら全アドレス。同じマシンのリバースプロキシだけから受けるなら 127.0.0.1（コンテナで動かすときは書かない）
 CORS_ORIGINS=https://cookhub.example.com   # Web版を使うなら必須。カンマ区切り。未指定なら全オリジン許可（Cookieは送られない）
 TRUST_PROXY=loopback         # リバースプロキシ配下なら必須。プロキシのアドレスか範囲（10.0.0.0/8 など）。無いと全員が1つのIPとして回数制限にかかる。
                              # 段数（1 など）でも書けるが、API に直接つなげる場合は X-Forwarded-For を偽れるので、アドレスで書く
+RATE_LIMIT_DISABLED=false    # 任意。true で回数制限を止める。自動テスト用なので、本番では書かない
 TOKEN_TTL_DAYS=30            # 任意。トークンの有効期限（日）
 COOKIE_SECURE=true           # 任意。http で開発するときだけ false
 COOKIE_SAMESITE=lax          # 任意。strict / lax / none。Web版とAPIが別サイトなら none
@@ -269,6 +272,7 @@ MAIL_FROM="CookHub <no-reply@example.com>"
 cd api
 npm install
 npm start
+npm run lint                 # 条件分岐の入れ子と、ループの中の await を見つける（ESLint）
 npm test                     # DBを使わない自動テスト（node:test）
 ```
 
@@ -402,7 +406,7 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
 | DELETE | `/api/users/:username/follow` | 必須 | なし | フォロー解除 |
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
-| PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成。`commit_message` は必須） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
+| PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成。`commit_message` は必須） | レシピの保存。`id` が無ければ作成、あれば更新（更新は編集できるメンバーのみ。`visibility` の変更はオーナーのみ） |
 | GET | `/api/recipes/home?list=&offset=&limit=` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
 | GET | `/api/recipes/search?q=&tools=&tool=&servings=&offset=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
@@ -413,7 +417,7 @@ IPv6 は /64 を1つのIPとして数える。
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
 | GET | `/api/recipes/:id/commits?offset=&limit=` | 任意 | なし | 変更履歴の一覧 |
 | GET | `/api/recipes/:id/commits/:commitId` | 任意 | なし | 変更履歴1件の詳細（その時点のレシピを含む） |
-| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（メンバーのみ） |
+| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（編集できるメンバーのみ） |
 | GET | `/api/recipes/:id/family` | 任意 | なし | 派生ツリー（家系図） |
 | POST | `/api/recipes/:id/star` | 必須 | なし | いいね |
 | DELETE | `/api/recipes/:id/star` | 必須 | なし | いいねの取り消し |
@@ -436,6 +440,9 @@ IPv6 は /64 を1つのIPとして数える。
 英数字以外が混ざっていれば `400`、形は正しいが存在しなければ `404` になる。
 
 ## API仕様
+
+リクエストとレスポンスの形は `api/openapi.yaml`（OpenAPI 3.1）にもまとめてある。自動テストは返ってきたレスポンスを
+このファイルと照らし合わせ、書いていないパスや合わない形があれば失敗する。アプリの型もこのファイルから作る。
 
 ### POST /api/accounts/register
 
@@ -502,7 +509,7 @@ IPv6 は /64 を1つのIPとして数える。
 
 - `200`: アカウント情報 + `token`
 - `400`: 必須項目不足
-- `401`: 認証失敗（トークンの形式が違う場合もここに含む）
+- `401`: ユーザー名かパスワードが違う、または無効にしたアカウント
 
 ### GET /api/accounts/session
 
@@ -726,7 +733,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ```json
 {
-  "id": 1,
+  "id": "AbCdEfGh1234",
   "title": "肉じゃが",
   "description": "定番の肉じゃが",
   "thumbnail": null,
@@ -859,7 +866,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 レシピの中身（履歴に「削除」のコミットとして残る）と、いいね・共同編集者・Issue・
 そのレシピが関わる提案も一緒に削除される。そのレシピのフォークは残る。
 
-- `200`: `{ "ok": true, "commit": "...", "data": { "id": 1 } }`
+- `200`: `{ "ok": true, "commit": "...", "data": { "id": "AbCdEfGh1234" } }`
 - `403`: 自分のレシピではない
 - `404`: レシピが無い
 
@@ -901,14 +908,14 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### POST /api/recipes/:id/commits/:commitId/restore
 
-必要なもの: **メンバー（オーナーか共同編集者）のトークン**。ボディは**任意**で、読まれるのは `commit_message` だけ
+必要なもの: **編集できるメンバー（オーナーか、役割が `editor` の共同編集者）のトークン**。ボディは**任意**で、読まれるのは `commit_message` だけ
 （省略時は `以前の作り方に戻す: <title>（<sha の先頭7文字>）`）。
 
 そのコミット時点の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）で
 レシピを上書きする。公開状態（`visibility`）は今のまま変えない。戻した操作も新しいコミットとして残る。
 
 - `200`: `PUT /api/recipes` と同じ形
-- `403`: メンバーではない
+- `403`: 編集できるメンバーではない
 - `404`: レシピ・コミットが無い、またはその時点にレシピが存在しない
 
 ### GET /api/recipes/:id/family
@@ -921,9 +928,9 @@ Dolt にはコミットしない（`dolt_ignore`）。
 {
   "ok": true,
   "data": {
-    "current_id": 3,
+    "current_id": "WxYz5678AbCd",
     "nodes": [
-      { "id": 1, "title": "肉じゃが", "...": "一覧と同じ形", "tools": ["IH", "鍋"], "variant": "original", "tree_parent_id": null }
+      { "id": "AbCdEfGh1234", "title": "肉じゃが", "...": "一覧と同じ形", "tools": ["IH", "鍋"], "variant": "original", "tree_parent_id": null }
     ],
     "truncated": false
   }
@@ -1022,8 +1029,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 ```json
 {
   "id": 7,
-  "target_recipe_id": 1,
-  "source_recipe_id": 2,
+  "target_recipe_id": "AbCdEfGh1234",
+  "source_recipe_id": "WxYz5678AbCd",
   "title": "砂糖を減らしたい",
   "content": "10g だと甘すぎたので 5g にしました",
   "status": "open",
@@ -1062,8 +1069,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `201`: `{ "ok": true, "data": <提案> }`。**この `data.id` が取り込みに使うID**
 - `400`: `title` が無い / フォークではないレシピを指定した / `base_commit` 以降に変えたところが無い（タイトルの変更だけも含む）
 - `401`: トークンが未指定または無効
-- `403`: 指定したレシピが自分のものではない / 取り込み先を閲覧できない
-- `404`: レシピ、または取り込み先が無い
+- `403`: 指定したレシピが自分のものではない / 取り込み先が無いか、閲覧できない
+- `404`: レシピが無い
 - `409`: 同じフォークからの提案がまだ提案中。取り込まれるか見送るかすれば、次を出せる
 
 ### GET /api/recipes/:id/pull-request
