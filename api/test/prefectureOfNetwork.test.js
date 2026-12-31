@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { prefectureOfNetwork } = loadModule('services/prefectureOfNetwork.js');
+const { prefectureOfNetwork } = loadModule('services/recipeService.js');
 const jpNetworks = loadModule('data/jp-networks.json');
 
 const toIpv4 = (key) => key.match(/../g).map((byte) => parseInt(byte, 16)).join('.');

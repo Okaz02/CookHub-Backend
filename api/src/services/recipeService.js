@@ -1,3 +1,4 @@
+const net = require('net');
 const v = require('valibot');
 const { pool } = require('../db/pool');
 const recipeDb = require('../db/recipeDb');
@@ -26,9 +27,10 @@ const {
     ownerRecipesQuerySchema
 } = require('../schemas/recipeSchemas');
 const { requireAccount, describeProfile, searchUsers } = require('./accountService');
-const { prefectureOfNetwork } = require('./prefectureOfNetwork');
+const { ipv6Groups } = require('../utils/clientNetwork');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
+const jpNetworks = require('../data/jp-networks.json');
 
 const MAX_FAMILY_NODES = 2000;
 const MAX_FAMILY_NODES_IN_DETAIL = 500;
@@ -445,6 +447,23 @@ function toEvent(row, viewerId) {
 const LONG_AGO_DAYS = 30;
 const SUGGESTIONS_PER_KIND = 3;
 const LOCAL_SUGGESTIONS = 2 * SUGGESTIONS_PER_KIND;
+
+function sortableAddress(ip) {
+    const ipv4 = ip.replace(/^::ffff:(?=\d+\.)/i, '');
+    if (net.isIPv4(ipv4)) {
+        return { networks: jpNetworks.ipv4, address: ipv4.split('.').map((byte) => Number(byte).toString(16).padStart(2, '0')).join('') };
+    }
+    return { networks: jpNetworks.ipv6, address: ipv6Groups(ip).slice(0, 4).map((group) => group.padStart(4, '0')).join('') };
+}
+
+function prefectureOfNetwork(ip) {
+    if (!net.isIP(ip ?? '')) {
+        return null;
+    }
+    const { networks, address } = sortableAddress(ip);
+    const nearest = networks.findLast(([firstAddress]) => firstAddress <= address);
+    return nearest && address <= nearest[1] ? nearest[2] : null;
+}
 
 function shuffled(items) {
     return items
@@ -893,6 +912,7 @@ async function closeCheckedPullRequest(userId, prId) {
 
 module.exports = {
     getCheckedRecipeDetail,
+    prefectureOfNetwork,
     getHomeSections,
     getCheckedEditableRecipe,
     saveRecipe,
