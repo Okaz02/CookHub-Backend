@@ -12,9 +12,9 @@ test('同時の書き込み', { skip }, async (t) => {
         const recipe = await app.save(owner, { title: 't0', description: 'd0', steps: [{ body: 's0' }] });
         for (let i = 1; i <= 25; i += 1) {
             const results = await Promise.all([
-                app.call('PUT', '/recipes', { token: owner.token, body: { id: recipe.id, title: `t${i}` } }),
-                app.call('PUT', '/recipes', { token: owner.token, body: { id: recipe.id, title: `t${i}`, description: `d${i}` } }),
-                app.call('PUT', '/recipes', { token: owner.token, body: { id: recipe.id, title: `t${i}`, steps: [{ body: `s${i}` }] } })
+                app.putRecipe(owner, { id: recipe.id, title: `t${i}` }),
+                app.putRecipe(owner, { id: recipe.id, title: `t${i}`, description: `d${i}` }),
+                app.putRecipe(owner, { id: recipe.id, title: `t${i}`, steps: [{ body: `s${i}` }] })
             ]);
             assert.deepEqual(results.map((result) => result.status), [200, 200, 200]);
             const saved = await detailOf(recipe.id);
@@ -25,7 +25,7 @@ test('同時の書き込み', { skip }, async (t) => {
     await t.test('違う値を同時に書いても、500 にならない', async () => {
         const recipe = await app.save(owner, { title: 't', steps: [{ body: 's' }] });
         const together = async (count, request) => (await Promise.all(Array.from({ length: count }, (_, i) => request(i)))).map(({ status }) => status);
-        const put = (body) => app.call('PUT', '/recipes', { token: owner.token, body });
+        const put = (body) => app.putRecipe(owner, body);
         assert.deepEqual([...new Set(await together(8, (i) => put({ id: recipe.id, title: `t${i}`, tools: [`道具${i}`] })))], [200]);
         assert.deepEqual([...new Set(await together(8, () => put({ title: '新しい', tools: ['初めての道具'] })))], [200]);
         assert.deepEqual([...new Set(await together(8, (i) => app.call('PATCH', '/users/me', { token: owner.token, body: { bio: `b${i}` } })))], [200]);
@@ -47,7 +47,7 @@ test('同時の書き込み', { skip }, async (t) => {
             const remove = () => app.call('DELETE', `/recipes/${recipe.id}`, { token: owner.token });
             const [first, saved, second] = await Promise.all([
                 remove(),
-                app.call('PUT', '/recipes', { token: owner.token, body: { id: recipe.id, title: '消す', steps: [{ body: '残骸' }] } }),
+                app.putRecipe(owner, { id: recipe.id, title: '消す', steps: [{ body: '残骸' }] }),
                 remove()
             ]);
             assert.deepEqual([first.status, second.status].toSorted(), [200, 404]);

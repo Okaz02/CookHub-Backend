@@ -11,7 +11,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
     t.after(() => app.close());
     const [tanaka, sato, suzuki] = [await app.register('tanaka'), await app.register('sato'), await app.register('suzuki')];
     const get = async (path, user = null) => app.call('GET', path, { token: user?.token });
-    const setVisibility = (user, id, visibility, title) => app.call('PUT', '/recipes', { token: user.token, body: { id, title, visibility } });
+    const setVisibility = (user, id, visibility, title) => app.putRecipe(user, { id, title, visibility });
 
     await t.test('非公開になった元レシピの名前・オーナー・ID は、アレンジのどこにも出ない', async () => {
         const secret = await app.save(tanaka, { title: 'ひみつの煮物' });
@@ -118,7 +118,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         const open = await get(`/recipes/${proposal.id}/pull-request`, sato);
         assert.equal(open.body.data.nutrition.before.per_serving, false);
 
-        await app.call('PUT', '/recipes', { token: tanaka.token, body: { id: target.id, title: '秘密の新名', description: '秘密の説明', visibility: 'private' } });
+        await app.putRecipe(tanaka, { id: target.id, title: '秘密の新名', description: '秘密の説明', visibility: 'private' });
         const { status, body } = await get(`/recipes/${proposal.id}/pull-request`, sato);
         assert.equal(status, 200);
         assert.equal(body.data.title, '改良');

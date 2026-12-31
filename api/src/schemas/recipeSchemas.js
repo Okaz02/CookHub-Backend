@@ -102,8 +102,7 @@ const recipeFields = {
     servings: servings(),
     tools: v.optional(textList(30)),
     ingredients: v.optional(v.pipe(v.array(ingredientSchema), v.maxLength(MAX_LINES))),
-    steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES))),
-    commit_message: optionalText(255)
+    steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES)))
 };
 
 const editableAmountsSchema = v.looseObject({
@@ -114,6 +113,8 @@ const editableAmountsSchema = v.looseObject({
         v.maxLength(MAX_EDITED_LINES)
     ))
 });
+
+const changeNoteSchema = v.object({ commit_message: requiredText(255) });
 
 const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
 
@@ -270,6 +271,7 @@ module.exports = {
     MAX_LINES,
     editableAmountsSchema,
     savedRecipeIdSchema,
+    changeNoteSchema,
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,

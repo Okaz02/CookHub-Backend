@@ -61,13 +61,13 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
         assert.equal(status, 200);
         assert.deepEqual([body.data.is_fork, body.data.parent, body.data.parent_recipe_id], [true, null, null]);
         assert.equal((await get('/recipes/home')).body.data.popular_recipes.some((recipe) => recipe.id === fork.id), true);
-        assert.equal((await app.call('PUT', '/recipes', { token: reader.token, body: { id: fork.id, title: '残る煮物', description: '続き' } })).status, 200);
+        assert.equal((await app.putRecipe(reader, { id: fork.id, title: '残る煮物', description: '続き' })).status, 200);
     });
 
     await t.test('メンバーは、共有されたレシピを今までどおり見て編集できる', async () => {
         assert.equal((await get(`/recipes/${saved.id}`, member)).body.data.title, '去った人の煮物');
         assert.equal((await get('/recipes/mine', member)).body.data.shared_recipes.length, 1);
-        assert.equal((await app.call('PUT', '/recipes', { token: member.token, body: { id: saved.id, title: '去った人の煮物', description: '直した' } })).status, 200);
+        assert.equal((await app.putRecipe(member, { id: saved.id, title: '去った人の煮物', description: '直した' })).status, 200);
     });
 
     await t.test('提案した人と受け取った人は、提案をたどれる', async () => {

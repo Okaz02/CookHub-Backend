@@ -12,6 +12,7 @@ const {
     MAX_LINES,
     editableAmountsSchema,
     savedRecipeIdSchema,
+    changeNoteSchema,
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
@@ -327,14 +328,15 @@ function fromEditable(editable) {
 async function saveRecipe(userId, payload = {}) {
     const { id, ...editable } = payload ?? {};
     const publicId = v.parse(savedRecipeIdSchema, id);
+    const { commit_message: changeNote } = v.parse(changeNoteSchema, editable);
     if (publicId === null) {
-        return createRecipe(userId, fromEditable(editable));
+        return createRecipe(userId, fromEditable(editable), changeNote);
     }
     const recipeId = await recipeDb.getRecipeIdByPublicId(publicId);
     if (recipeId == null) {
         throw httpError(404, 'レシピが見つかりません');
     }
-    return updateCheckedRecipe(userId, recipeId, fromEditable(editable));
+    return updateCheckedRecipe(userId, recipeId, fromEditable(editable), changeNote);
 }
 
 async function requireRoomForRecipe(ownerId) {
@@ -343,12 +345,10 @@ async function requireRoomForRecipe(ownerId) {
     }
 }
 
-async function createRecipe(ownerId, payload) {
-    const { commit_message, ...recipe } = v.parse(createRecipeSchema, payload ?? {});
+async function createRecipe(ownerId, payload, changeNote) {
+    const recipe = v.parse(createRecipeSchema, payload);
     await requireRoomForRecipe(ownerId);
-    const { recipeId, commit } = await recipeDb.createRecipe(
-        ownerId, recipe, commit_message || `レシピを作成: ${recipe.title}`, commit_message || null
-    );
+    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, changeNote);
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getSavedRecipe(recipeId, ownerId) };
 }
@@ -377,8 +377,8 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     return { ok: true, commit, data: await getSavedRecipe(forkId, userId) };
 }
 
-async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, eventKind = 'update') {
-    const { commit_message, ...recipe } = v.parse(updateRecipeSchema, {
+async function applyUpdate(userId, recipeId, existing, payload, { message, feedNote, eventKind }) {
+    const recipe = v.parse(updateRecipeSchema, {
         title: existing.title,
         description: existing.description,
         thumbnail: uploadedImageOrNull(existing.thumbnail),
@@ -386,10 +386,7 @@ async function applyUpdate(userId, recipeId, existing, payload, defaultMessage, 
         ...payload
     });
     const changes = Object.fromEntries(Object.entries(recipe).filter(([key, value]) => value !== existing[key]));
-    // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
-    const { commit } = await recipeDb.updateRecipe(
-        recipeId, userId, changes, commit_message || defaultMessage(recipe), eventKind, commit_message || null
-    );
+    const { commit } = await recipeDb.updateRecipe(recipeId, userId, changes, message, eventKind, feedNote);
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getSavedRecipe(recipeId, userId) };
 }
@@ -405,9 +402,8 @@ async function withoutStoredExternalImages(recipeId, payload) {
     };
 }
 
-async function updateCheckedRecipe(userId, recipeId, payload = {}) {
+async function updateCheckedRecipe(userId, recipeId, input, changeNote) {
     const existing = await requireEditable(recipeId, userId, '編集');
-    const input = payload ?? {};
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
@@ -416,7 +412,7 @@ async function updateCheckedRecipe(userId, recipeId, payload = {}) {
         throw httpError(403, '元のレシピが非公開のあいだは公開にできません');
     }
     const kept = await withoutStoredExternalImages(recipeId, input);
-    return applyUpdate(userId, recipeId, existing, kept, (recipe) => `レシピを更新: ${recipe.title}`);
+    return applyUpdate(userId, recipeId, existing, kept, { message: changeNote, feedNote: changeNote, eventKind: 'update' });
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
@@ -430,11 +426,10 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     }
     const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
 
+    // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
     return applyUpdate(
-        userId, recipeId, existing,
-        { title, description, thumbnail, servings, tools, ingredients, steps, commit_message },
-        (recipe) => `以前の作り方に戻す: ${recipe.title}（${commitId.slice(0, 7)}）`,
-        'restore'
+        userId, recipeId, existing, { title, description, thumbnail, servings, tools, ingredients, steps },
+        { message: commit_message || `以前の作り方に戻す: ${title}（${commitId.slice(0, 7)}）`, feedNote: commit_message, eventKind: 'restore' }
     );
 }
 

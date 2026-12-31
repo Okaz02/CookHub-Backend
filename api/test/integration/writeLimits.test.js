@@ -34,15 +34,15 @@ test('書き込みの上限', { skip }, async (t) => {
         process.env.RATE_LIMIT_DISABLED = 'false';
         t.after(() => { process.env.RATE_LIMIT_DISABLED = 'true'; });
         const statuses = await statusesOf(owner, [
-            ['PUT', '/recipes', { title: '最後' }],
-            ['PUT', '/recipes', { title: '超過' }],
+            ['PUT', '/recipes', { title: '最後', commit_message: '保存' }],
+            ['PUT', '/recipes', { title: '超過', commit_message: '保存' }],
             ['POST', `/recipes/${recipe.id}/fork`, {}],
             ['POST', `/recipes/${recipe.id}/commits/${recipe.latest_commit.sha}/restore`, {}],
             ['POST', `/recipes/${proposal.id}/pull-request/merge`, { expected_head: 'a' }],
             ['DELETE', `/recipes/${recipe.id}`]
         ]);
         assert.deepEqual(statuses, [200, 429, 429, 429, 429, 429]);
-        assert.deepEqual(await statusesOf(other, [['PUT', '/recipes', { title: 'ほかの人' }]]), [200]);
+        assert.deepEqual(await statusesOf(other, [['PUT', '/recipes', { title: 'ほかの人', commit_message: '保存' }]]), [200]);
     });
 
     await t.test('提案・コメント・メンバーの追加は、合わせて1人1時間120回まで', async () => {
@@ -67,10 +67,10 @@ test('書き込みの上限', { skip }, async (t) => {
             Array.from({ length: 998 }, (_, index) => [String(index).padStart(12, '0'), collector.user_id])
         ]);
         assert.deepEqual(await statusesOf(collector, [
-            ['PUT', '/recipes', { title: '1000件目' }],
-            ['PUT', '/recipes', { title: '1001件目' }],
+            ['PUT', '/recipes', { title: '1000件目', commit_message: '保存' }],
+            ['PUT', '/recipes', { title: '1001件目', commit_message: '保存' }],
             ['POST', `/recipes/${recipe.id}/fork`, {}],
-            ['PUT', '/recipes', { id: own.id, title: '編集はできる' }],
+            ['PUT', '/recipes', { id: own.id, title: '編集はできる', commit_message: '保存' }],
             ['POST', `/recipes/${own.id}/collaborators`, { username: 'owner', role: 'editor' }],
             ['POST', `/recipes/${own.id}/collaborators`, { username: 'other', role: 'editor' }]
         ]), [200, 409, 409, 200, 201, 409]);

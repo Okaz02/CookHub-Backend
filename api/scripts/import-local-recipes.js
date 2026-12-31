@@ -22,7 +22,7 @@ function toRecipeContent({ title, prefecture, history, provider, source_url: sou
         provider && `レシピ提供元: ${provider}`,
         `出典: 農林水産省「うちの郷土料理」（${sourceUrl}）を加工して作成`
     ].filter(Boolean).join('\n\n');
-    const { visibility, commit_message, ...content } = v.parse(createRecipeSchema, {
+    const { visibility, ...content } = v.parse(createRecipeSchema, {
         title,
         description,
         servings,

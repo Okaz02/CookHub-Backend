@@ -10,7 +10,7 @@ test('レシピの行数', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
     const [owner, proposer] = [await app.register('owner'), await app.register('proposer')];
-    const put = (user, body) => app.call('PUT', '/recipes', { token: user.token, body });
+    const put = (user, body) => app.putRecipe(user, body);
 
     await t.test('材料と手順は200行まで', async () => {
         const saved = await put(owner, { title: '多い', ingredients: ingredients(MAX_LINES), steps: steps(MAX_LINES) });

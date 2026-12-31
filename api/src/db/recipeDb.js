@@ -363,7 +363,7 @@ async function countRecipesByOwner(ownerId) {
     return Number(rows[0].recipe_count);
 }
 
-async function createRecipe(ownerId, { visibility, ...recipeContent }, message, feedNote) {
+async function createRecipe(ownerId, { visibility, ...recipeContent }, message) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
             'INSERT INTO recipes (public_id, owner_id, visibility) VALUES (?, ?, ?)',
@@ -373,7 +373,7 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message, 
         return result.insertId;
     }, {
         afterCommit: (connection, id, created) => recordEvent(
-            connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote, commit: created }
+            connection, { recipeId: id, actorId: ownerId, kind: 'create', message, feedNote: message, commit: created }
         )
     });
     return { recipeId, commit };
@@ -415,7 +415,7 @@ function requireAffected(result) {
     }
 }
 
-async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind = 'update', feedNote = null) {
+async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind, feedNote) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
         const [result] = await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',

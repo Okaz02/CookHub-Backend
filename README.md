@@ -402,7 +402,7 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
 | DELETE | `/api/users/:username/follow` | 必須 | なし | フォロー解除 |
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
-| PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
+| PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成。`commit_message` は必須） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
 | GET | `/api/recipes/home?list=&offset=&limit=` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
 | GET | `/api/recipes/search?q=&tools=&tool=&servings=&offset=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
@@ -634,7 +634,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 ### PUT /api/recipes
 
 必要なもの: **トークン** ＋ **ボディ**。`id` が無いか `null` なら新しく作り、あればそのレシピを書き換える。
-ボディは `GET /api/recipes/:id/edit` が返す形で、必須項目は作るときの `title` だけ。他はすべて任意。
+ボディは `GET /api/recipes/:id/edit` が返す形で、必須項目は `commit_message`（変更メモ）と、作るときの `title`。他はすべて任意。
 
 ```json
 {
@@ -647,7 +647,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
   "tools": ["IH", "鍋"],
   "ingredients": [{ "id": null, "name": "じゃがいも", "amount": "3個" }],
   "steps": [{ "id": null, "body": "じゃがいもを切る", "image_url": null }],
-  "commit_message": "任意。省略時は「レシピを作成: <title>」"
+  "commit_message": "はじめて作った"
 }
 ```
 
@@ -682,7 +682,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### GET /api/recipes/:id/edit
 
-必要なもの: **編集できるメンバーのトークン**。編集フォームの形のレシピを返す。`PUT /api/recipes` にそのまま送れる。
+必要なもの: **編集できるメンバーのトークン**。編集フォームの形のレシピを返す。空で返る `commit_message` に変更メモを入れると、そのまま `PUT /api/recipes` に送れる。
 
 - `200`: `PUT /api/recipes` のボディと同じ形。材料の各行には、名前が食品の辞書にあるかを示す読み取り専用の `registered` が付く
 - `403`: 編集できるメンバーではない
@@ -739,7 +739,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
   "stars_count": 0,
   "changes_count": 3,
   "arrangements_count": 1,
-  "last_change": "レシピを更新: 肉じゃが",
+  "last_change": "みりんを減らした",
   "created_at": "2026-09-13T06:33:10.000Z",
   "updated_at": "2026-09-13T06:33:10.000Z"
 }
@@ -798,8 +798,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 {
   "id": 42,
   "kind": "update",
-  "message": "レシピを更新: 肉じゃが",
-  "feed_note": null,
+  "message": "みりんを減らした",
+  "feed_note": "みりんを減らした",
   "commit": "vs1l2rrki3msk3vcbgn5pmcltab7kc7i",
   "created_at": "2026-09-17T10:41:58.000Z",
   "actor": { "user_id": 1, "username": "tanaka", "avatar_url": null },
@@ -877,7 +877,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 ```json
 {
   "sha": "vs1l2rrki3msk3vcbgn5pmcltab7kc7i",
-  "message": "レシピを更新: 肉じゃが",
+  "message": "みりんを減らした",
   "author": { "username": "tanaka" },
   "date": "2026-09-17T10:41:58.000Z"
 }

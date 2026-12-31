@@ -15,7 +15,7 @@ test('画像の URL', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
     const [owner, other] = [await app.register('owner'), await app.register('other')];
-    const put = (user, body) => app.call('PUT', '/recipes', { token: user.token, body: { title: '写真', ...body } });
+    const put = (user, body) => app.putRecipe(user, { title: '写真', ...body });
     const get = async (path, user = owner) => (await app.call('GET', path, { token: user.token })).body.data;
     const idOf = async (recipe) => (await app.admin.query('SELECT recipe_id FROM recipes WHERE public_id = ?', [recipe.id]))[0][0].recipe_id;
 
@@ -91,6 +91,7 @@ test('画像の URL', { skip }, async (t) => {
         }
         const restored = await app.call('POST', `/recipes/${recipe.id}/commits/${oldVersion}/restore`, { token: owner.token, body: {} });
         assert.equal(restored.status, 200);
+        assert.match(restored.body.data.latest_commit.message, /^以前の作り方に戻す: /);
         assert.deepEqual(restored.body.data.steps.map((step) => step.body), ['切る', '煮る']);
         assert.deepEqual(await storedImages(recipe), [null, null, null]);
     });

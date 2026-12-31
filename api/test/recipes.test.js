@@ -81,10 +81,22 @@ test.before(async () => {
 test.after(() => app.close());
 
 test('保存では変わった列だけを書き込む', async () => {
-    const body = { id: RECIPE_ID, title: '肉じゃが', description: 'new', thumbnail: null, servings: 2, visibility: 'public', commit_message: '' };
+    const body = { id: RECIPE_ID, title: '肉じゃが', description: 'new', thumbnail: null, servings: 2, visibility: 'public', commit_message: '説明を足した' };
     const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body });
     assert.equal(res.status, 200);
-    assert.deepEqual(state.updates.at(-1), { changes: { description: 'new' }, message: 'レシピを更新: 肉じゃが' });
+    assert.deepEqual(state.updates.at(-1), { changes: { description: 'new' }, message: '説明を足した' });
+});
+
+test('変更メモの無い保存は、新しいレシピでも編集でも断る', async () => {
+    const saves = state.updates.length;
+    for (const id of [null, RECIPE_ID]) {
+        for (const commit_message of [undefined, null, '', ' 　']) {
+            const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id, title: '肉じゃが', commit_message } });
+            assert.equal(res.status, 400);
+            assert.match(res.body.issues, /^commit_message:/);
+        }
+    }
+    assert.equal(state.updates.length, saves);
 });
 
 test('コミットの作者のメールアドレスは返さない', async () => {
@@ -116,7 +128,7 @@ test('材料名は、書き方が違っても辞書にあれば登録済みと�
 
 test('長すぎる分量は、読み取る前に断る', async () => {
     const saves = state.updates.length;
-    const body = { id: RECIPE_ID, title: '肉じゃが', ingredients: [{ name: '塩', amount: `a${' '.repeat(150_000)}a` }] };
+    const body = { id: RECIPE_ID, title: '肉じゃが', commit_message: '保存', ingredients: [{ name: '塩', amount: `a${' '.repeat(150_000)}a` }] };
     const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body });
     assert.equal(res.status, 400);
     assert.match(res.body.issues, /^ingredients\.0\.amount:/);
@@ -138,8 +150,9 @@ test('メンバーかどうかを permissions で返す', async (t) => {
 });
 
 test('手順が配列でなければ 400 で断る', async () => {
-    const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', steps: 'a' } });
+    const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', commit_message: '保存', steps: 'a' } });
     assert.equal(res.status, 400);
+    assert.match(res.body.issues, /^steps:/);
 });
 
 test('返事待ちの提案とフォロー中の人は、レシピのオーナーにだけ返す', async (t) => {
