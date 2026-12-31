@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { findFood, formatAmountText, parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
+const { findFood, formatAmountText, nutritionOf, parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
 
 const LONGEST_BODY = 200_000;
 
@@ -54,6 +54,28 @@ test('分数で書いた分量は、小数第2位で保存しても同じ分数�
         assert.equal(formatAmountText({ amount: Number(amount.toFixed(2)), unit }), text);
     }
     assert.equal(formatAmountText({ amount: 0.13, unit: 'kg' }), '0.13kg');
+});
+
+test('塩分と糖質は、量の分かる材料だけを足し、数えなかったものと推測したものを教える', () => {
+    const ingredients = [
+        { name: '砂糖', amount: 100, unit: 'g' },
+        { name: '塩', amount: 1, unit: '小さじ' },
+        { name: '玉ねぎ（みじん切り）', amount: 1, unit: '個' },
+        { name: '国産の上白糖', amount: 10, unit: 'g' },
+        { name: 'ふしぎな粉', amount: 10, unit: 'g' },
+        { name: '醤油', amount: null, unit: '少々' }
+    ];
+    assert.deepEqual(nutritionOf(ingredients, 2), {
+        per_serving: true,
+        salt: 3,
+        sugar: 61.2,
+        counted: ['砂糖', '塩', '玉ねぎ（みじん切り）', '国産の上白糖'],
+        unknown: ['ふしぎな粉'],
+        unmeasured: ['醤油'],
+        guessed: [{ name: '国産の上白糖', food: '車糖 上白糖' }]
+    });
+    const { per_serving, salt, sugar } = nutritionOf(ingredients, null);
+    assert.deepEqual([per_serving, salt, sugar], [false, 6, 122.3]);
 });
 
 test('人数を変えた分量は、量りやすい単位と数に丸める', () => {
