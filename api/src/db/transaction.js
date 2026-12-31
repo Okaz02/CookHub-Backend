@@ -4,33 +4,33 @@ const { httpError } = require('../utils/httpError');
 
 const LOCK_WAIT_SECONDS = 10;
 
-async function lockRecipes(connection, recipeIds) {
-    for (const recipeId of recipeIds.toSorted((a, b) => a - b)) {
-        const [rows] = await connection.query(
-            'SELECT GET_LOCK(?, ?) AS locked',
-            [`${databaseName}.recipe.${recipeId}`, LOCK_WAIT_SECONDS]
-        );
-        if (Number(rows[0].locked) !== 1) {
-            throw httpError(409, 'ほかの保存が終わっていません。少し待ってからもう一度お試しください');
-        }
+async function lockRecipe(connection, recipeId) {
+    const [rows] = await connection.query(
+        'SELECT GET_LOCK(?, ?) AS locked',
+        [`${databaseName}.recipe.${recipeId}`, LOCK_WAIT_SECONDS]
+    );
+    if (Number(rows[0].locked) !== 1) {
+        throw httpError(409, 'ほかの保存が終わっていません。少し待ってからもう一度お試しください');
     }
 }
 
-async function withRecipesLocked(recipeIds, work) {
+async function withRecipeLocked(recipeId, work) {
     const connection = await pool.getConnection();
     try {
-        await lockRecipes(connection, recipeIds);
+        if (recipeId !== null) {
+            await lockRecipe(connection, recipeId);
+        }
         return await work(connection);
     } finally {
-        if (recipeIds.length > 0) {
+        if (recipeId !== null) {
             await connection.query('SELECT RELEASE_ALL_LOCKS()').catch(() => connection.destroy());
         }
         connection.release();
     }
 }
 
-async function withTransaction(work, lockedRecipeIds = []) {
-    return withRecipesLocked(lockedRecipeIds, (connection) => retryLostWrites(async () => {
+async function withTransaction(work, lockedRecipeId = null) {
+    return withRecipeLocked(lockedRecipeId, (connection) => retryLostWrites(async () => {
         try {
             await connection.beginTransaction();
             const result = await work(connection);
@@ -43,7 +43,7 @@ async function withTransaction(work, lockedRecipeIds = []) {
     }));
 }
 
-async function withVersionedTransaction(userId, message, work, { afterCommit = null, lockedRecipeIds = [] } = {}) {
+async function withVersionedTransaction(userId, message, work, { afterCommit = null, lockedRecipeId = null } = {}) {
     return withTransaction(async (connection) => {
         const result = await work(connection);
         const commit = await commitInTransaction(connection, message, userId);
@@ -51,7 +51,7 @@ async function withVersionedTransaction(userId, message, work, { afterCommit = n
             await afterCommit(connection, result, commit);
         }
         return { result, commit };
-    }, lockedRecipeIds);
+    }, lockedRecipeId);
 }
 
-module.exports = { lockRecipes, withTransaction, withVersionedTransaction };
+module.exports = { lockRecipe, withTransaction, withVersionedTransaction };

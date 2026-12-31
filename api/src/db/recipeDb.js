@@ -424,7 +424,7 @@ async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent },
         requireAffected(result);
         await content.updateContent(connection, recipeId, recipeContent);
     }, {
-        lockedRecipeIds: [recipeId],
+        lockedRecipeId: recipeId,
         afterCommit: async (connection, result, updated) => {
             if (updated) {
                 await recordEvent(connection, { recipeId, actorId, kind: eventKind, message, feedNote, commit: updated });
@@ -439,9 +439,10 @@ async function deleteRecipe(recipeId, actorId, message) {
         await content.deleteContent(connection, recipeId);
         const proposals = `SELECT id FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?`;
         await connection.query(`DELETE FROM recipe_pull_request_comments WHERE pull_request_id IN (${proposals})`, [recipeId, recipeId]);
-        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_views', 'local_recipes', 'recipe_collaborators', 'recipe_events', 'recipe_commits']) {
-            await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
-        }
+        await Promise.all(
+            ['recipe_issues', 'recipe_stars', 'recipe_views', 'local_recipes', 'recipe_collaborators', 'recipe_events', 'recipe_commits']
+                .map((table) => connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]))
+        );
         await connection.query(
             'DELETE FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?',
             [recipeId, recipeId]
@@ -458,7 +459,7 @@ async function deleteRecipe(recipeId, actorId, message) {
             [ancestorId, recipeId]
         );
         await connection.query('UPDATE recipes SET remaining_ancestor_id = ? WHERE remaining_ancestor_id = ?', [ancestorId, recipeId]);
-    }, { lockedRecipeIds: [recipeId] });
+    }, { lockedRecipeId: recipeId });
     return { commit };
 }
 

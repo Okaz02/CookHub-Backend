@@ -26,4 +26,8 @@ module.exports = defineConfig([
       "sonarjs/no-identical-functions": "error",
     },
   },
+  {
+    files: ["src/db/migrations/*.js"],
+    rules: { "no-await-in-loop": "off" },
+  },
 ]);

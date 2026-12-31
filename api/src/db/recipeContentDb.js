@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
-const { lockRecipes } = require('./transaction');
+const { lockRecipe } = require('./transaction');
 const { MAX_LINES } = require('../schemas/recipeSchemas');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { concurrencyGate } = require('../utils/concurrencyGate');
@@ -15,7 +15,28 @@ const LINE_TABLES = {
     steps: { table: 'recipe_steps', columns: ['body', 'image_url'] }
 };
 
-const VERSIONED_TABLES = ['recipe_contents', 'recipe_tools', 'recipe_ingredients', 'recipe_steps'];
+const VERSIONED_TABLES = {
+    info: {
+        table: 'recipe_contents',
+        columns: INFO_COLUMNS,
+        diffOrder: ''
+    },
+    tools: {
+        table: 'recipe_tools',
+        columns: ['kind', 'name'],
+        diffOrder: 'ORDER BY to_kind, to_name, from_kind, from_name'
+    },
+    ingredients: {
+        table: 'recipe_ingredients',
+        columns: ['line_id', 'sort_order', ...LINE_TABLES.ingredients.columns],
+        diffOrder: 'ORDER BY to_sort_order, from_sort_order'
+    },
+    steps: {
+        table: 'recipe_steps',
+        columns: ['line_id', 'sort_order', ...LINE_TABLES.steps.columns],
+        diffOrder: 'ORDER BY to_sort_order, from_sort_order'
+    }
+};
 
 // Heat sources were folded into tools; versions saved before that still hold 'heat' rows,
 // which read as tools too.
@@ -179,10 +200,11 @@ async function writeLists(connection, recipeId, content) {
     if (content.tools) {
         await writeTools(connection, recipeId, content.tools);
     }
-    for (const [key, spec] of Object.entries(LINE_TABLES)) {
-        if (content[key]) {
-            await writeLines(connection, recipeId, spec, content[key]);
-        }
+    if (content.ingredients) {
+        await writeIngredients(connection, recipeId, content.ingredients);
+    }
+    if (content.steps) {
+        await writeLines(connection, recipeId, LINE_TABLES.steps, content.steps);
     }
 }
 
@@ -191,63 +213,26 @@ async function writeIngredients(connection, recipeId, ingredients) {
 }
 
 async function copyContent(connection, fromRecipeId, toRecipeId) {
-    await connection.query(
-        `INSERT INTO recipe_contents (recipe_id, ${INFO_COLUMNS.join(', ')})
-         SELECT ?, ${INFO_COLUMNS.join(', ')} FROM recipe_contents WHERE recipe_id = ?`,
+    await Promise.all(Object.values(VERSIONED_TABLES).map(({ table, columns }) => connection.query(
+        `INSERT INTO ${table} (recipe_id, ${columns.join(', ')}) SELECT ?, ${columns.join(', ')} FROM ${table} WHERE recipe_id = ?`,
         [toRecipeId, fromRecipeId]
-    );
-    await connection.query(
-        'INSERT INTO recipe_tools (recipe_id, kind, name) SELECT ?, kind, name FROM recipe_tools WHERE recipe_id = ?',
-        [toRecipeId, fromRecipeId]
-    );
-    for (const { table, columns } of Object.values(LINE_TABLES)) {
-        const list = ['line_id', 'sort_order', ...columns].join(', ');
-        await connection.query(
-            `INSERT INTO ${table} (recipe_id, ${list}) SELECT ?, ${list} FROM ${table} WHERE recipe_id = ?`,
-            [toRecipeId, fromRecipeId]
-        );
-    }
+    )));
     await clearExternalImages(connection, toRecipeId);
 }
 
 async function deleteContent(connection, recipeId) {
-    for (const table of VERSIONED_TABLES) {
-        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
-    }
+    await Promise.all(Object.values(VERSIONED_TABLES).map(({ table }) => connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId])));
 }
-
-const DIFF_SELECTS = {
-    info: {
-        table: 'recipe_contents',
-        columns: INFO_COLUMNS,
-        orderBy: ''
-    },
-    tools: {
-        table: 'recipe_tools',
-        columns: ['kind', 'name'],
-        orderBy: 'ORDER BY to_kind, to_name, from_kind, from_name'
-    },
-    ingredients: {
-        table: 'recipe_ingredients',
-        columns: ['line_id', 'sort_order', ...LINE_TABLES.ingredients.columns],
-        orderBy: 'ORDER BY to_sort_order, from_sort_order'
-    },
-    steps: {
-        table: 'recipe_steps',
-        columns: ['line_id', 'sort_order', ...LINE_TABLES.steps.columns],
-        orderBy: 'ORDER BY to_sort_order, from_sort_order'
-    }
-};
 
 function diffColumns(columns) {
     return ['diff_type', ...columns.flatMap((column) => [`from_${column}`, `to_${column}`])].join(', ');
 }
 
 async function readDiff(executor, recipeId, { source, sourceParams = [], where = 'TRUE', whereParams = [] }) {
-    const entries = await Promise.all(Object.entries(DIFF_SELECTS).map(async ([key, spec]) => {
+    const entries = await Promise.all(Object.entries(VERSIONED_TABLES).map(async ([key, { table, columns, diffOrder }]) => {
         const [rows] = await executor.query(
-            `SELECT ${diffColumns(spec.columns)} FROM ${source(spec.table)}
-             WHERE (to_recipe_id = ? OR from_recipe_id = ?) AND ${where} ${spec.orderBy}`,
+            `SELECT ${diffColumns(columns)} FROM ${source(table)}
+             WHERE (to_recipe_id = ? OR from_recipe_id = ?) AND ${where} ${diffOrder}`,
             [...sourceParams, recipeId, recipeId, ...whereParams]
         );
         return [key, rows.map(withoutExternalImages)];
@@ -384,14 +369,12 @@ async function applyLineChanges(connection, recipeId, { table, columns }, rows) 
         rows.filter((row) => row.diff_type !== 'removed' && changedColumns(row, allColumns).length > 0),
         (row) => changedColumns(row, allColumns).map((column) => `${column} = VALUES(${column})`).join(', ')
     );
-    for (const [assignments, changedRows] of rowsByAssignments) {
-        await connection.query(
-            `INSERT INTO ${table} (recipe_id, line_id, ${allColumns.join(', ')})
-             VALUES ?
-             ON DUPLICATE KEY UPDATE ${assignments}`,
-            [changedRows.map((row) => [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])])]
-        );
-    }
+    await Promise.all([...rowsByAssignments].map(([assignments, changedRows]) => connection.query(
+        `INSERT INTO ${table} (recipe_id, line_id, ${allColumns.join(', ')})
+         VALUES ?
+         ON DUPLICATE KEY UPDATE ${assignments}`,
+        [changedRows.map((row) => [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])])]
+    )));
 }
 
 async function applyToolChanges(connection, recipeId, rows) {
@@ -427,13 +410,12 @@ async function applyChanges(connection, recipeId, changes) {
 }
 
 async function hasTooManyLines(connection, recipeId) {
-    for (const { table } of Object.values(LINE_TABLES)) {
-        const [rows] = await connection.query(`SELECT COUNT(*) AS line_count FROM ${table} WHERE recipe_id = ?`, [recipeId]);
-        if (Number(rows[0].line_count) > MAX_LINES) {
-            return true;
-        }
-    }
-    return false;
+    const [[counts]] = await connection.query(
+        `SELECT (SELECT COUNT(*) FROM recipe_ingredients WHERE recipe_id = ?) AS ingredients_count,
+                (SELECT COUNT(*) FROM recipe_steps WHERE recipe_id = ?) AS steps_count`,
+        [recipeId, recipeId]
+    );
+    return Math.max(counts.ingredients_count, counts.steps_count) > MAX_LINES;
 }
 
 async function readConflicts(connection) {
@@ -472,7 +454,8 @@ async function mergeForkOnce({
     let branchCreated = false;
 
     try {
-        await lockRecipes(connection, [forkRecipeId, parentRecipeId]);
+        await lockRecipe(connection, Math.min(forkRecipeId, parentRecipeId));
+        await lockRecipe(connection, Math.max(forkRecipeId, parentRecipeId));
         const [[forkHead], [forkRows]] = await Promise.all([
             listCommits(forkRecipeId, { limit: 1 }),
             pool.query('SELECT base_commit FROM recipes WHERE recipe_id = ?', [forkRecipeId])
