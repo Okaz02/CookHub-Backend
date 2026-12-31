@@ -56,6 +56,30 @@ test('同時の書き込み', { skip }, async (t) => {
         assert.deepEqual([...new Set((await Promise.all(saves)).map(({ status }) => status))], [200]);
     });
 
+    await t.test('履歴の行だけがぶつかってやり直しても、レシピは1つしかできない', async () => {
+        const { pool } = require('../../src/db/pool');
+        const { getConnection } = pool;
+        t.after(() => { pool.getConnection = getConnection; });
+        let refusals = 0;
+        pool.getConnection = async () => {
+            const connection = await getConnection();
+            const query = connection.query.bind(connection);
+            connection.query = async (sql, ...rest) => {
+                if (refusals === 0 && sql.startsWith('INSERT INTO recipe_events')) {
+                    refusals += 1;
+                    throw Object.assign(new Error('serialization failure'), { errno: 1213 });
+                }
+                return query(sql, ...rest);
+            };
+            return connection;
+        };
+        const recipe = await app.save(owner, { title: '1つだけ' });
+        assert.equal(refusals, 1);
+        const [rows] = await app.admin.query("SELECT recipe_id FROM recipe_contents WHERE title = '1つだけ'");
+        assert.equal(rows.length, 1);
+        assert.equal((await detailOf(recipe.id)).last_change, '保存');
+    });
+
     await t.test('違う値を同時に書いても、500 にならない', async () => {
         const recipe = await app.save(owner, { title: 't', steps: [{ body: 's' }] });
         const together = async (count, request) => (await Promise.all(Array.from({ length: count }, (_, i) => request(i)))).map(({ status }) => status);

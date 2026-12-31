@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { pool, createDedicatedConnection, retryLostWrites, databaseName } = require('./pool');
-const { lockRecipe } = require('./transaction');
+const { inTransaction, lockRecipe } = require('./transaction');
 const { MAX_LINES, MAX_TOOLS } = require('../schemas/recipeSchemas');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { concurrencyGate } = require('../utils/concurrencyGate');
@@ -518,8 +518,7 @@ async function mergeForkOnce({
         await connection.query("CALL DOLT_MERGE(?, '--no-ff', '--no-commit')", [branch]);
         await beforeCommit(connection);
         const commit = await commitAs(connection, message, commitAuthor(mergerId), { isEmptyAllowed: true });
-        await afterCommit(connection, commit, proposalCommit);
-        await connection.query('COMMIT');
+        await inTransaction(connection, () => afterCommit(connection, commit, proposalCommit));
         return { status: 'merged', commit };
     } catch (error) {
         await connection.query('ROLLBACK').catch(() => {});

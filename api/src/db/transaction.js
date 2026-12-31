@@ -26,6 +26,9 @@ async function withConnection(work) {
 }
 
 async function withRecipeLocked(recipeId, work) {
+    if (recipeId === null) {
+        return withConnection(work);
+    }
     const leaveRecipe = await enterRecipe(recipeId);
     try {
         return await withConnection(async (connection) => {
@@ -41,9 +44,8 @@ async function withRecipeLocked(recipeId, work) {
     }
 }
 
-async function withTransaction(work, lockedRecipeId = null) {
-    const withOwnConnection = lockedRecipeId === null ? withConnection : (run) => withRecipeLocked(lockedRecipeId, run);
-    return withOwnConnection((connection) => retryLostWrites(async () => {
+async function inTransaction(connection, work) {
+    return retryLostWrites(async () => {
         try {
             await connection.beginTransaction();
             const result = await work(connection);
@@ -53,18 +55,24 @@ async function withTransaction(work, lockedRecipeId = null) {
             await connection.rollback();
             throw error;
         }
-    }));
+    });
+}
+
+async function withTransaction(work, lockedRecipeId = null) {
+    return withRecipeLocked(lockedRecipeId, (connection) => inTransaction(connection, work));
 }
 
 async function withVersionedTransaction(userId, message, work, { afterCommit = null, lockedRecipeId = null } = {}) {
-    return withTransaction(async (connection) => {
-        const result = await work(connection);
-        const commit = await commitInTransaction(connection, message, userId);
+    return withRecipeLocked(lockedRecipeId, async (connection) => {
+        const saved = await inTransaction(connection, async () => {
+            const result = await work(connection);
+            return { result, commit: await commitInTransaction(connection, message, userId) };
+        });
         if (afterCommit) {
-            await afterCommit(connection, result, commit);
+            await inTransaction(connection, () => afterCommit(connection, saved.result, saved.commit));
         }
-        return { result, commit };
-    }, lockedRecipeId);
+        return saved;
+    });
 }
 
-module.exports = { lockRecipe, withTransaction, withVersionedTransaction };
+module.exports = { lockRecipe, inTransaction, withTransaction, withVersionedTransaction };
