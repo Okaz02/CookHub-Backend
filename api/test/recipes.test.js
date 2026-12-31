@@ -4,6 +4,7 @@ const { mockModule, startApp } = require('./helpers');
 
 const OWNER_TOKEN = 'a'.repeat(40);
 const RECIPE_ID = 'AAAAAAAAAAAA';
+const SAVED_AT = new Date('2026-01-01');
 
 const recipeRow = (overrides) => ({
     recipe_id: 1,
@@ -23,6 +24,8 @@ const recipeRow = (overrides) => ({
     stars_count: 0,
     collaborator_ids: null,
     editor_ids: null,
+    created_at: SAVED_AT,
+    updated_at: SAVED_AT,
     ...overrides
 });
 
@@ -30,15 +33,26 @@ const pullRequestRow = (overrides) => ({
     id: 7,
     status: 'open',
     title: '改良',
+    content: null,
+    merged_commit_hash: null,
+    created_at: SAVED_AT,
+    updated_at: SAVED_AT,
+    merged_at: null,
+    closed_at: null,
     user_id: 10,
+    username: 'tanaka',
+    avatar_url: null,
     source_owner_id: 10,
     source_public_id: RECIPE_ID,
+    source_title: '肉じゃが',
     target_owner_id: 99,
+    target_public_id: 'CCCCCCCCCCCC',
+    target_title: '元の肉じゃが',
     target_is_public: 1,
     ...overrides
 });
 
-const commitRow = { commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'tanaka@example.com', date: '2026-01-01' };
+const commitRow = { commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'tanaka@example.com', date: SAVED_AT };
 const content = { title: '肉じゃが', description: 'old', thumbnail: null, servings: 2, tools: [], ingredients: [], steps: [] };
 
 const state = { updates: [] };
@@ -60,7 +74,7 @@ mockModule('db/recipeDb.js', {
     listPullRequestsByTarget: async () => [],
     countPullRequestsByTarget: async () => ({ all: 0, open: 0 }),
     getOpenPullRequestFrom: async (id) => pullRequestRow({ source_recipe_id: id }),
-    listCollaborators: async () => [{ user_id: 20, username: 'sato', avatar_url: null, role: 'editor', created_at: '2026-01-01' }],
+    listCollaborators: async () => [{ user_id: 20, username: 'sato', avatar_url: null, role: 'editor', created_at: SAVED_AT }],
     listFamilyIds: async (id) => ({ recipeIds: [id], truncated: false }),
     listFamilyMembers: async () => [{ recipe_id: 1, public_id: RECIPE_ID, parent_recipe_id: null, servings: 2, stars_count: 0, is_visible: 1 }],
     listRecipesByIds: async (ids) => ids.map(() => recipeRow()),

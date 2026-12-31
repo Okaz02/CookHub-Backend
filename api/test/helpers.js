@@ -1,6 +1,9 @@
+const assert = require('assert/strict');
 const path = require('path');
 const { spawn } = require('child_process');
 const { once } = require('events');
+const express = require('express');
+const OpenApiValidator = require('express-openapi-validator');
 
 process.env.DOTENV_CONFIG_QUIET = 'true';
 process.env.RATE_LIMIT_DISABLED = 'true';
@@ -16,8 +19,22 @@ function loadModule(relativePath) {
     return require(path.join(SRC, relativePath));
 }
 
+const UNDECODABLE_PATH = /%ff/;
+
+function collectSpecMismatches(mismatches) {
+    return OpenApiValidator.middleware({
+        apiSpec: path.join(__dirname, '..', 'openapi.yaml'),
+        ignorePaths: UNDECODABLE_PATH,
+        validateRequests: false,
+        validateSecurity: false,
+        fileUploader: false,
+        validateResponses: { onError: (error, body, req) => mismatches.push(`${req.method} ${req.originalUrl}: ${error.message}`) }
+    });
+}
+
 async function startApp() {
-    const server = loadModule('app.js').listen(0, '127.0.0.1');
+    const specMismatches = [];
+    const server = express().use(collectSpecMismatches(specMismatches), loadModule('app.js')).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -31,10 +48,17 @@ async function startApp() {
             },
             body: body === undefined ? undefined : JSON.stringify(body)
         });
-        return { status: res.status, body: await res.json() };
+        const answer = { status: res.status, body: await res.json() };
+        assert.deepEqual(specMismatches.splice(0), []);
+        return answer;
     }
 
-    return { url: base, call, close: () => new Promise((resolve) => server.close(resolve)) };
+    async function close() {
+        await new Promise((resolve) => server.close(resolve));
+        assert.deepEqual(specMismatches.splice(0), []);
+    }
+
+    return { url: base, call, close };
 }
 
 async function startServerProcess() {

@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "eslint": "^10.17.0",
-    "eslint-plugin-sonarjs": "^4.2.3"
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "express-openapi-validator": "^5.9.0"
   }
 }

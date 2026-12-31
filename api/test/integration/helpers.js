@@ -99,10 +99,10 @@ async function startIntegrationApp() {
     }
 
     async function close() {
-        await app.close();
         await loadModule('db/pool.js').pool.end();
         await admin.query(`DROP DATABASE ${process.env.DOLT_DATABASE}`);
         await admin.end();
+        await app.close();
     }
 
     return { ...app, admin, sentMails, codeSentTo, register, registerAndVerify, putRecipe, save, fork, propose, close };
