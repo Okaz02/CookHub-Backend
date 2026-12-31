@@ -196,6 +196,18 @@ test('手順が配列でなければ 400 で断る', async () => {
     assert.match(res.body.issues, /^steps:/);
 });
 
+test('何も書いていない行だけを捨て、名前の無い分量と写真だけの手順は断る', async () => {
+    const save = (lines) => app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', commit_message: '保存', ...lines } });
+    const saves = state.updates.length;
+    assert.match((await save({ ingredients: [{ name: ' ', amount: '200g' }] })).body.issues, /^ingredients\.0\.name:/);
+    assert.match((await save({ steps: [{ body: '', image_url: 'https://img.example.com/images/a.png' }] })).body.issues, /^steps\.0\.body:/);
+    assert.equal(state.updates.length, saves);
+    const ingredients = [{ name: '', amount: ' ' }, null, { name: '塩', amount: '少々' }];
+    assert.equal((await save({ ingredients, steps: [{ body: ' ', image_url: null }, { body: '煮る' }] })).status, 200);
+    const { changes } = state.updates.at(-1);
+    assert.deepEqual([changes.ingredients.map(({ name }) => name), changes.steps.map(({ body }) => body)], [['塩'], ['煮る']]);
+});
+
 test('返事待ちの提案とフォロー中の人は、レシピのオーナーにだけ返す', async (t) => {
     const recipeDb = require('../src/db/recipeDb');
     const { getRecipeRow } = recipeDb;

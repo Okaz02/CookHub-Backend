@@ -315,15 +315,17 @@ async function getCheckedEditableRecipe(recipeId, userId) {
     };
 }
 
+const hasAnyText = (...values) => values.some((value) => String(value ?? '').trim());
+
 function fromEditable(editable) {
     const { ingredients, steps, visibility, ...recipe } = v.parse(editableAmountsSchema, editable);
     return {
         ...recipe,
         visibility: visibility ?? undefined,
         ingredients: ingredients
-            ?.filter((ingredient) => String(ingredient?.name ?? '').trim())
+            ?.filter((ingredient) => hasAnyText(ingredient?.name, ingredient?.amount))
             .map(({ id, name, amount }) => ({ id, name, ...parseAmountText(amount) })),
-        steps: Array.isArray(steps) ? steps.filter((step) => String(step?.body ?? '').trim()) : steps
+        steps: Array.isArray(steps) ? steps.filter((step) => hasAnyText(step?.body, step?.image_url)) : steps
     };
 }
 

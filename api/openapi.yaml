@@ -1501,7 +1501,7 @@ components:
             required: [name]
             properties:
               id: { type: [string, 'null'], description: 無ければ新しい行になる }
-              name: { type: string, maxLength: 255 }
+              name: { type: string, maxLength: 255, description: 名前も分量も空の行は捨て、分量だけの行は断る }
               amount: { type: [string, number, 'null'], maxLength: 100, description: 量と単位をまとめた文字列（"200g"） }
         steps:
           type: array
@@ -1511,7 +1511,7 @@ components:
             required: [body]
             properties:
               id: { type: [string, 'null'], description: 無ければ新しい行になる }
-              body: { type: string, description: UTF-8 で65535バイトまで }
+              body: { type: string, description: UTF-8 で65535バイトまで。本文も写真も無い行は捨て、写真だけの行は断る }
               image_url: { type: [string, 'null'], maxLength: 512 }
         visibility:
           description: 変えられるのはオーナーだけ。null は今のまま
