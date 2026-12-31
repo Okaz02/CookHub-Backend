@@ -187,14 +187,7 @@ const searchQuerySchema = v.pipe(
     )
 );
 
-// kind is still accepted from older clients; every tag is a tool now.
-const setupTagQuerySchema = v.object({
-    kind: v.optional(v.picklist(['heat', 'tool'])),
-    q: queryText(),
-    limit: queryNumber(50, 20)
-});
-
-const ingredientQuerySchema = v.object({
+const suggestionQuerySchema = v.object({
     q: queryText(),
     limit: queryNumber(50, 20)
 });
@@ -275,8 +268,7 @@ module.exports = {
     forkSchema,
     portQuerySchema,
     searchQuerySchema,
-    setupTagQuerySchema,
-    ingredientQuerySchema,
+    suggestionQuerySchema,
     userSearchSchema,
     ownerRecipesQuerySchema,
     pullRequestSchema,

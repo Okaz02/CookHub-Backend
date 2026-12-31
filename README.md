@@ -104,6 +104,7 @@ db層はこのスキーマを通った値しか受け取らないので、型の
 02_init_recipes.sql           recipes / recipe_collaborators / recipe_stars / recipe_pull_requests / recipe_events / recipe_commits / recipe_issues /
                               recipe_pull_request_comments
 03_init_recipe_contents.sql   recipe_contents / recipe_tools / recipe_ingredients / recipe_steps（履歴対象）
+04_init_setup_tags.sql        setup_tags（器具名の候補）
 98_init_dolt_ignore.sql       履歴対象外のテーブルを dolt_ignore に登録する
 99_dolt_commit.sql            初期スキーマを Dolt にコミットする
 ```
@@ -135,6 +136,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `auth_tokens` | アクセストークンの SHA-256 ハッシュと有効期限 |
 | `account_follows` | フォロー関係（`follower_id` と `followee_id` の組） |
 | `account_kitchens` | ユーザーが登録した「マイキッチン」（名前・人数・器具）。検索の絞り込みに使う |
+| `setup_tags` | これまでに使われた器具名。検索と入力の候補に使う |
 | `rate_limit_hits` | 回数制限の記録（1回の操作が1行） |
 | `uploads` | アップロードした画像の記録（保存先のキー・送った人・大きさ）。1人あたりの合計の上限に使う |
 | `recipes` | レシピの登録簿（`owner_id` / `parent_recipe_id` / `visibility` / `base_commit`） |
@@ -345,23 +347,29 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/accounts/login` | 不要 | 必須 `username` `password` | ログイン + トークン発行 |
 | GET | `/api/accounts/session` | 必須 | なし | ログイン状態の確認 |
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
-| PATCH | `/api/users/me` | 必須 | 必須 `avatar_url` | アイコン画像の変更 |
+| GET | `/api/users/me` | 必須 | なし | 自分のプロフィール・レシピ・提案 |
+| PATCH | `/api/users/me` | 必須 | 任意 `avatar_url` `bio` | アイコン画像と自己紹介の変更 |
 | GET | `/api/users?q=&limit=` | 任意 | なし | ユーザー名で検索 |
 | GET | `/api/users/me/kitchens` | 必須 | なし | 自分のマイキッチン一覧 |
 | POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録 |
 | PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |
 | DELETE | `/api/users/me/kitchens/:kitchenId` | 必須 | なし | マイキッチンを削除 |
-| GET | `/api/users/:username` | 任意 | なし | プロフィールと集計値 |
-| GET | `/api/users/:username/recipes` | 任意 | なし | そのユーザーのレシピ一覧 |
+| GET | `/api/users/:username` | 任意 | なし | プロフィール・集計値・レシピ |
+| GET | `/api/users/:username/recipes?sort=` | 任意 | なし | そのユーザーのレシピ一覧 |
+| GET | `/api/users/:username/followers` | 任意 | なし | フォロワーの一覧 |
+| GET | `/api/users/:username/following` | 任意 | なし | フォロー中のユーザーの一覧 |
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
 | DELETE | `/api/users/:username/follow` | 必須 | なし | フォロー解除 |
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
 | PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
+| GET | `/api/recipes/home` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
 | GET | `/api/recipes/popular` | 任意 | なし | 人気（いいね順）の公開レシピ一覧 |
 | GET | `/api/recipes/active` | 任意 | なし | 最近よく手が入っている公開レシピ一覧 |
 | GET | `/api/recipes/search?q=&tools=&tool=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
+| GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
+| GET | `/api/recipes/ingredients?q=&limit=` | 任意 | なし | 材料名の候補 |
 | GET | `/api/recipes/feed` | 必須 | なし | フォロー中のユーザーが公開レシピに加えた変更の一覧 |
-| GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ一覧 |
+| GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
 | GET | `/api/recipes/shared` | 必須 | なし | 共同編集者として招待されているレシピ一覧 |
 | GET | `/api/recipes/pull-requests/mine` | 必須 | なし | 自分が送った提案の一覧 |
 | GET | `/api/recipes/pull-requests/received` | 必須 | なし | 自分のレシピに届いた提案の一覧 |
@@ -376,6 +384,7 @@ IPv6 は /64 を1つのIPとして数える。
 | DELETE | `/api/recipes/:id/star` | 必須 | なし | いいねの取り消し |
 | GET | `/api/recipes/:id/collaborators` | 任意 | なし | オーナーと共同編集者の一覧（メンバーのみ） |
 | POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` `role` | 共同編集者を追加（オーナーのみ） |
+| PATCH | `/api/recipes/:id/collaborators/:userId` | 必須 | 必須 `role` | 共同編集者の役割の変更（オーナーのみ） |
 | DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
 | GET | `/api/recipes/:id/port` | 任意 | 任意 `servings` `grams` | 人数・単位を換算した材料（作らずに確かめる） |
 | POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
@@ -391,7 +400,8 @@ IPv6 は /64 を1つのIPとして数える。
 `Content-Type: application/json` を付けてボディを送る場合、JSONとして壊れていると
 `400` になる（ボディを送らないときはヘッダーごと省略してよい）。
 
-`:id` は数値でなければ `400` を返す。`:commitId` は Dolt のコミットハッシュなので数値ではなく、
+`/api/recipes/:id` の `:id` はレシピの公開ID（英数字12文字）で、形が違えば `400` を返す。`pull-request` で終わるか
+その下のパス（`create` を除く）では提案のID（整数）で、整数でなければ `400` を返す。`:commitId` は Dolt のコミットハッシュなので数値ではなく、
 英数字以外が混ざっていれば `400`、形は正しいが存在しなければ `404` になる。
 
 ## API仕様
@@ -430,16 +440,24 @@ IPv6 は /64 を1つのIPとして数える。
 
 必要なもの: **トークンのみ**。ボディは読まれない。
 
-- `200`: アカウント情報（`user_id` / `username` / `email` / `avatar_url` / `is_active` / `created_at` / `updated_at`）
+- `200`: アカウント情報（`user_id` / `username` / `email` / `avatar_url` / `bio` / `is_active` / `created_at` / `updated_at`）
 - `401`: トークンが未指定または無効
+
+### GET /api/users/me
+
+必要なもの: **トークンのみ**。`GET /api/users/:username` の自分の値（非公開のレシピも含む）に、次のキーが加わる。
+
+- `received_pull_requests`: 自分のレシピに届いた提案。提案中（`open`）を先にして、新しい順に最大100件
+- `sent_pull_requests`: 自分が送った提案。新しい順に最大100件
 
 ### PATCH /api/users/me
 
-必要なもの: **トークン** ＋ **ボディ** `{ "avatar_url": "https://..." }`。
+必要なもの: **トークン** ＋ **ボディ** `{ "avatar_url": "https://...", "bio": "煮物が好き" }`。送った項目だけを書き換える。
 `avatar_url` は `POST /api/uploads/images` が返したURLか `null`。空文字は `null` として扱い、アイコンを外す。
+`bio` は自己紹介で、300文字までか `null`。
 
 - `200`: `{ "ok": true, "data": <アカウント情報> }`
-- `400`: アップロードした画像のURLでない
+- `400`: アップロードした画像のURLでない / `bio` が長すぎる
 
 ### /api/users/me/kitchens
 
@@ -480,6 +498,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
     "user_id": 1,
     "username": "tanaka",
     "avatar_url": null,
+    "bio": null,
     "recipes_count": 3,
     "arrangements_count": 1,
     "stars_received": 12,
@@ -488,21 +507,32 @@ Dolt にはコミットしない（`dolt_ignore`）。
     "proposals_merged": 1,
     "proposals_closed": 0,
     "proposals_open": 2,
-    "followed_by_viewer": false
+    "followed_by_viewer": false,
+    "original_recipes": [],
+    "arrangements": []
   }
 }
 ```
 
 `recipes_count` / `arrangements_count` / `stars_received` は公開レシピだけを数える
 （`arrangements_count` はフォーク、`recipes_count` はそれ以外）。`proposals_*` はそのユーザーが送った提案の数。
+`original_recipes`（フォークではない）と `arrangements`（フォーク）は、閲覧者が見られるレシピを
+[一覧の形](#レシピ一覧の形)で、更新日時の新しい順に入れる。
 
 - `404`: ユーザーが無い（無効化されたアカウントを含む）
 
 ### GET /api/users/:username/recipes
 
 必要なもの: **なし**。そのユーザーのレシピのうち、閲覧者が見られるもの（公開レシピと、
-閲覧者がメンバーのレシピ）を更新日時の新しい順に返す。形は一覧と同じ。
+閲覧者がメンバーのレシピ）を更新日時の新しい順に返す。`sort=stars` ならいいねの多い順。形は一覧と同じ。
 
+- `404`: ユーザーが無い
+
+### GET /api/users/:username/followers / GET /api/users/:username/following
+
+必要なもの: **なし**。フォロワーか、フォロー中のユーザーを、フォローした日時の新しい順に返す。無効化されたアカウントは出てこない。
+
+- `200`: `{ "ok": true, "data": [{ "user_id": 1, "username": "tanaka", "avatar_url": null, "bio": null }] }`
 - `404`: ユーザーが無い
 
 ### POST /api/users/:username/follow / DELETE /api/users/:username/follow
@@ -532,45 +562,66 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `503`: 保存先が設定されていない
 - `507`: 保存先（RustFS）のバケットの容量の上限に達した。ほかの理由で保存先に断られたときは `500`
 
-### POST /api/recipes
+### PUT /api/recipes
 
-必要なもの: **トークン**（作成者になる）＋ **ボディ**。
-ボディの必須項目は `title` だけで、他はすべて任意。
+必要なもの: **トークン** ＋ **ボディ**。`id` が無いか `null` なら新しく作り、あればそのレシピを書き換える。
+ボディは `GET /api/recipes/:id/edit` が返す形で、必須項目は作るときの `title` だけ。他はすべて任意。
 
 ```json
 {
+  "id": null,
   "title": "肉じゃが",
   "description": "定番の肉じゃが",
   "visibility": "public",
   "thumbnail": "https://img.example.com/images/202612/3f2b8c1e-5a47-4d0e-9b66-0c1d2e3f4a5b.png",
   "servings": 2,
   "tools": ["IH", "鍋"],
-  "ingredients": [{ "name": "じゃがいも", "amount": 3, "unit": "個" }],
-  "steps": [{ "body": "じゃがいもを切る", "image_url": null }],
+  "ingredients": [{ "id": null, "name": "じゃがいも", "amount": "3個" }],
+  "steps": [{ "id": null, "body": "じゃがいもを切る", "image_url": null }],
   "commit_message": "任意。省略時は「レシピを作成: <title>」"
 }
 ```
 
 `visibility` は `public`（デフォルト）/ `private`。`servings` は 1〜99 の整数か `null`、
 `tools` は必要な器具名の配列で30個まで（熱源も器具として書く。1つ100文字まで。重複は1つにまとめる）。
-`ingredients[].amount` は0以上の数値（`"3"` のような数字の文字列も受け付ける）。`"1〜2"` のような幅は受け付けない。
-`ingredients[].unit` は単位の一覧（[選択肢が決まっている値](#選択肢が決まっている値)）の名前にそろえる（`ml` / `cc` は `mL` など）。
-一覧に無い単位（`1〜2個` など、50文字まで）も書いたまま保存し、換算と塩分・糖質の計算にだけ使わない。
-「少々」のように数量が無い材料は `unit` を `少々` / `適量` / `適宜` にするか、`amount` / `unit` を省略する。
+`ingredients[].amount` は量と単位をまとめた100文字までの文字列（`"200g"` / `"大さじ1と1/2"` / `"少々"`）で、量と単位に分けて保存する。
+単位は一覧（[選択肢が決まっている値](#選択肢が決まっている値)）の名前にそろえる（`ml` / `cc` は `mL` など）。
+読み取れない書き方（`"1〜2個"` など、50文字まで）も書いたまま単位として保存し、換算と塩分・糖質の計算にだけ使わない。
+名前の空の材料と、本文の空の手順は捨てる。
 `thumbnail` / `steps[].image_url` は `POST /api/uploads/images` が返したURLのみ。ほかのURLは `400` になる。
 以前に保存された外部のURLは、どのAPIでも `null` として返し、そのレシピの編集・復元・フォーク・取り込みのときに消す。
 どれがアップロードした画像かは `S3_PUBLIC_URL` で見分けるので、保存先の設定が無いか、`S3_PUBLIC_URL` を変えたときは、以前の画像も `null` になる。
 文字列の長さはDBの列に合わせて、`title` / 材料名が255文字、`commit_message` が255文字まで、
 `description` / `steps[].body` は65535バイトまで。同じ名前のレシピがあっても作成できる。
 
-- `201`: `{ "ok": true, "commit": "<コミットハッシュ>", "data": <レシピ詳細> }`
+**書き換えるとき**は、送られてきた項目だけが変わり、省略した項目は現状維持になる（`title` も省略できる）。
+`tools` / `ingredients` / `steps` は**配列を渡したときだけ**丸ごと差し替えられる（省略すれば現状維持、`[]` を渡せば全削除）。
+メンバーのうち、オーナーか編集できる共同編集者だけが書き換えられる。`visibility` を今と違う値にできるのはオーナーだけで、
+`null` は現状維持になる。
+
+材料・手順の各行には `GET /api/recipes/:id/edit` で返る `id` を付けて送る。付けた行はその既存行の
+書き換えになり、`id` が無い（または UUID の形でない・重複している）行は新しい行として追加される。
+配列に入っていない既存行は削除され、並び順は配列の順になる。中身が変わっていない行は
+変更履歴の差分に出てこない。
+
+- `200`: `{ "ok": true, "commit": "<コミットハッシュ>", "data": <レシピ詳細> }`（中身が変わらなければ `commit` は `null`）
 - `400`: `title` が無い / 型・長さがスキーマに合わない
 - `401`: トークンが未指定または無効
+- `403`: 編集できるメンバーではない / 共同編集者が `visibility` を変えようとした / 元のレシピが非公開なのに公開にしようとした
+- `404`: レシピが無い、または閲覧できない
+- `409`: 既に1000件ある
+
+### GET /api/recipes/:id/edit
+
+必要なもの: **編集できるメンバーのトークン**。編集フォームの形のレシピを返す。`PUT /api/recipes` にそのまま送れる。
+
+- `200`: `PUT /api/recipes` のボディと同じ形。材料の各行には、名前が食品の辞書にあるかを示す読み取り専用の `registered` が付く
+- `403`: 編集できるメンバーではない
+- `404`: レシピが無い、または閲覧できない
 
 ### レシピ一覧の形
 
-`popular` / `active` / `search` / `mine` / `shared` / `users/:username/recipes` は
-`{ "ok": true, "data": [...] }` で、各要素はこの形。
+レシピを並べて返すAPIの各要素はこの形。
 
 ```json
 {
@@ -610,20 +661,29 @@ Dolt にはコミットしない（`dolt_ignore`）。
 | --- | --- |
 | `GET /api/recipes/popular` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順）に最大100件 |
 | `GET /api/recipes/active` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順）に最大100件 |
-| `GET /api/recipes/search` | 閲覧者が見られるレシピのうち、下の条件にすべて合うもの。並び順は `popular` と同じ |
-| `GET /api/recipes/mine` | 自分がオーナーのレシピ（非公開も含む）を更新日時の新しい順。共同編集者として招待されたレシピは含まない |
+| `GET /api/recipes/search` の `recipes` | 閲覧者が見られるレシピのうち、下の条件にすべて合うものを、いいねの多い順（同数なら更新日時の新しい順） |
+| `GET /api/recipes/mine` | `public_recipes` / `private_recipes`（自分がオーナーのもの）と `shared_recipes`（共同編集者になっているもの）。それぞれ更新日時の新しい順 |
 | `GET /api/recipes/shared` | 共同編集者になっているレシピを更新日時の新しい順（`permissions` は `admin: false, push: true`） |
 
-`search` のクエリはどれも任意だが、`q` / `tools` / `servings` のどれか1つは要る（無いと `400`）。
+`GET /api/recipes/search` は `{ "ok": true, "data": { "recipes": [...], "users": [...] } }` で、`users` には `q` を名前に含む
+ユーザーが `GET /api/users` と同じ形で入る（`q` が無ければ空）。クエリはどれも任意だが、`q` / `tools` / `servings` のどれか1つは要る（無いと `400`）。
 
 | クエリ | 条件 |
 | --- | --- |
 | `q` | タイトル・説明・オーナーのユーザー名・材料名のどれかに含む（100文字まで） |
-| `tools` | カンマ区切りの器具名。`tools` がこの中に収まる＝これ以外の器具が要らない。**付けただけで有効**になり、`tools=` は器具が要らないレシピだけになる |
+| `tools` | カンマ区切りの器具名。`tools` がこの中に収まる＝これ以外の器具が要らない。器具を書いていないレシピは出てこない |
 | `tool` | 器具名を1つ。繰り返して書ける（`tool=鍋&tool=IH`）。名前にカンマが入っていても区切らない。`tools` と合わせて絞り込む |
+| `servings` | 人数（1〜99）がちょうど同じ |
 | `limit` | 1〜100、デフォルト50 |
 
 `tools` は1つ100文字まで、30個まで。
+
+### GET /api/recipes/setup-tags / GET /api/recipes/ingredients
+
+必要なもの: **なし**。`q`（任意。100文字まで）を含む器具名か材料名の候補を、公開レシピで多く使われている順に返す。
+`limit` は 1〜50（デフォルト20）。`count` は使っている公開レシピの数。
+
+- `200`: `{ "ok": true, "data": [{ "name": "鍋", "count": 3 }] }`。材料名には、食品の辞書にあるかを示す `registered` も付く
 
 ### GET /api/recipes/feed
 
@@ -652,7 +712,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 ### GET /api/recipes/:id
 
 必要なもの: 公開レシピなら**なし**。非公開のレシピはメンバー（オーナーか共同編集者）の
-トークンが要る（無いと `403`）。
+トークンが要る（無いと、レシピが無いときと同じ `404`）。
 
 - `200`: レシピ詳細。一覧の形に加えて次のキーが入る
   - `tools` / `ingredients` / `steps`。材料・手順の各行の `id` は `line_id`（UUID）で、編集時に送り返す
@@ -670,9 +730,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
   - `parent`: 元レシピ `{ id, title, owner }`。閲覧できない場合は `null`
   - `latest_commit`: このレシピの中身に触れた直近のコミット
   - `starred`: 閲覧者がいいね済みか
-- `400`: `:id` が数値でない
-- `403`: 非公開のレシピで、メンバーではない
-- `404`: レシピが無い
+- `400`: `:id` の形が違う
+- `404`: レシピが無い、または閲覧できない
 
 ### 塩分と糖質
 
@@ -689,28 +748,9 @@ Dolt にはコミットしない（`dolt_ignore`）。
 材料名と食品番号の辞書は `api/src/data/jp-foods.json`。`api/scripts/build-jp-foods.py` が文部科学省の
 成分表（第2章 本表の Excel）から値を取り出して作る。辞書に名前を足すときはスクリプトの一覧に足して作り直す。
 
-### PATCH /api/recipes/:id
-
-必要なもの: **メンバー（オーナーか共同編集者）のトークン**（それ以外は `403`）＋ **ボディ**。
-共同編集者は `visibility` を今と違う値にできない（`403`）。同じ値を送るのは構わない。
-ボディは `POST /api/recipes` と同じ形だが、**送られてきた項目だけ**が書き換わり、
-省略した項目は現状維持になる（`title` も省略できる）。
-`tools` / `ingredients` / `steps` は**配列を渡したときだけ**丸ごと差し替えられる
-（省略すれば現状維持、`[]` を渡せば全削除）。
-
-材料・手順の各行には `GET /api/recipes/:id` で返る `id` を付けて送る。付けた行はその既存行の
-書き換えになり、`id` が無い（または UUID の形でない・重複している）行は新しい行として追加される。
-配列に入っていない既存行は削除され、並び順は配列の順になる。中身が変わっていない行は
-変更履歴の差分に出てこない。
-
-- `200`: `{ "ok": true, "commit": "...", "data": <更新後のレシピ詳細> }`（中身が変わらなければ `commit` は `null`）
-- `400`: 型・長さがスキーマに合わない / `:id` が数値でない
-- `403`: メンバーではない / 共同編集者が `visibility` を変えようとした
-- `404`: レシピが無い
-
 ### DELETE /api/recipes/:id
 
-必要なもの: **オーナーのトークンのみ**（他人のレシピは `403`）。ボディは読まれない。
+必要なもの: **オーナーのトークンのみ**（他人のレシピは `403`、見られなければ `404`）。ボディは読まれない。
 レシピの中身（履歴に「削除」のコミットとして残る）と、いいね・共同編集者・Issue・
 そのレシピが関わる提案も一緒に削除される。そのレシピのフォークは残る。
 
@@ -724,7 +764,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: そのレシピの中身（タイトル・説明・人数・器具・材料・手順のどれか）に触れたコミットを
   新しい順に最大100件。いいねやメンバーの変更はコミットにならないので出てこない
-- `400` / `403` / `404`: 上と同じ
+- `400` / `404`: `GET /api/recipes/:id` と同じ
 
 コミット1件はこの形。`GET /api/recipes/:id` の `latest_commit` も同じ。
 日時のキーはレシピ本体の `created_at` ではなく `date`。メールアドレスは返さない。
@@ -745,15 +785,14 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 必要なもの: `GET /api/recipes/:id` と同じ。`:commitId` は `GET /api/recipes/:id/commits` の `sha`。
 
-- `200`: コミット1件の詳細。`changes` にそのコミットで変わった内容が
-  `info` / `tools` / `ingredients` / `steps` ごとに Dolt の差分の行として入る。各行は `diff_type`
-  （`added` / `modified` / `removed`）と変更前 `from_*` / 変更後 `to_*` の値を持つ
-  （`info` は `title` / `description` / `thumbnail` / `servings`、`tools` は `kind` / `name`、
-  材料・手順は `line_id` / `sort_order` と各列）。
+- `200`: コミット1件の詳細。`changes` は、変わったところのある `info` / `tools` / `ingredients` / `steps` だけを並べた
+  `[{ "section": "ingredients", "rows": [{ "diff_type", "subject", "fields" }] }]`。`diff_type` は `added` / `modified` / `removed`、
+  `subject` は変わった材料の名前か手順の番号（`modified` の材料・手順だけ）、`fields` は変わった列の `{ name, from, to }`。
+  材料の量は `{ amount, unit, grams }` で、両方の重さが分かれば差が `grams_delta` に入る
   `snapshot` にはそのコミット時点のレシピの中身（`title` / `description` / `thumbnail` /
-  `servings` / `tools` / `ingredients` / `steps`）が入る（その時点でレシピが無ければ `null`）
-- `403`: 非公開のレシピで、メンバーではない
-- `404`: レシピまたはコミットが無い（そのレシピに触れていないコミットも `404`）
+  `servings` / `tools` / `ingredients` / `steps`）が入る（その時点でレシピが無ければ `null`）。
+  ほかに、その時点の[塩分と糖質](#塩分と糖質) `nutrition` と、閲覧者の今の `permissions` が付く
+- `404`: レシピまたはコミットが無い、または閲覧できない（そのレシピに触れていないコミットも `404`）
 
 ### POST /api/recipes/:id/commits/:commitId/restore
 
@@ -763,7 +802,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 そのコミット時点の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）で
 レシピを上書きする。公開状態（`visibility`）は今のまま変えない。戻した操作も新しいコミットとして残る。
 
-- `200`: `PATCH` と同じ形
+- `200`: `PUT /api/recipes` と同じ形
 - `403`: メンバーではない
 - `404`: レシピ・コミットが無い、またはその時点にレシピが存在しない
 
@@ -796,14 +835,14 @@ Dolt にはコミットしない（`dolt_ignore`）。
 必要なもの: **トークンのみ**。閲覧できるレシピならだれでもいいねできる。コミットは作らない。
 
 - `200`: `{ "ok": true, "data": { "starred": true, "stars_count": 3 } }`
-- `403` / `404`: `GET /api/recipes/:id` と同じ
+- `404`: `GET /api/recipes/:id` と同じ
 
 ### GET /api/recipes/:id/collaborators
 
 必要なもの: **メンバー（オーナーか共同編集者）のトークン**。公開レシピでも、誰と共有しているかは
 メンバー以外には見せない。
 
-- `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null }, "collaborators": [{ "user_id": 2, "username": "sato", "avatar_url": null, "created_at": "..." }] } }`
+- `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null }, "collaborators": [{ "user_id": 2, "username": "sato", "avatar_url": null, "role": "editor", "created_at": "..." }] } }`
 - `403`: メンバーではない
 - `404`: レシピが無い
 
@@ -817,6 +856,15 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `403`: 自分のレシピではない
 - `404`: レシピ、またはそのユーザー名のアカウントが無い（無効化されたアカウントを含む）
 - `409`: 既に共同編集者になっている / 既に100人いる
+
+### PATCH /api/recipes/:id/collaborators/:userId
+
+必要なもの: **オーナーのトークン** ＋ **ボディ** `{ "role": "editor" }`。
+
+- `200`: `{ "ok": true, "data": { "user_id": 2, "role": "editor" } }`
+- `400`: `role` が `viewer` でも `editor` でもない
+- `403`: 自分のレシピではない
+- `404`: レシピが無い / その人は共同編集者ではない
 
 ### DELETE /api/recipes/:id/collaborators/:userId
 
@@ -858,8 +906,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `201`: `{ "ok": true, "commit": "...", "data": <複製されたレシピの詳細> }`
 - `400`: 型・長さがスキーマに合わない
 - `401`: トークンが未指定または無効
-- `403`: 非公開のレシピで、メンバーではない
-- `404`: 元レシピが無い
+- `404`: 元レシピが無い、または閲覧できない
+- `409`: 既に1000件ある
 
 ### GET /api/recipes/:id/port
 
@@ -939,15 +987,14 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 `:id` は**提案のID**。提案の形に加えて次のキーが入る。
 
-- `before`: 取り込み先の今の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）。
-  閲覧者が取り込み先を見られなければ `null`（`nutrition` も同じ）
 - `changes`: 提案元が `base_commit` 以降に変えた内容。形は `GET /api/recipes/:id/commits/:commitId` の
-  `changes` と同じ（Dolt の差分の行）で、`info` からタイトルは除かれる。提案中でなければ `null`
-- `changes.ingredients` の各行には `from_grams` / `to_grams`（その行の重さ。分からなければ `null`）が付く。
-  「大さじ1 → 15 g」が同じ量か、「150 g → 120 g」でどれだけ減ったかを比べるため
+  `changes` と同じで、`info` からタイトルは除かれる。提案中でなければ `null`
 - `nutrition`: `{ before, after, delta }`。取り込む前と後の[塩分と糖質](#塩分と糖質)と、その差 `{ salt, sugar }`
-  （表示する丸めた値どうしの差）。後の値は `changes` を取り込み先の今の中身に当てて計算する。提案中でなければ `null`
+  （表示する丸めた値どうしの差）。後の値は `changes` を取り込み先の今の中身に当てて計算する。提案中でないか、
+  閲覧者が取り込み先を見られなければ `null`
 - `source_head`: `changes` を計算した提案元のコミット。取り込むときに `expected_head` として送り返す。提案中でなければ `null`
+- `thread`: コメントと、提案を送ったあとに提案元に入ったコミット。古い順の
+  `{ kind: "comment", occurred_at, comment }` か `{ kind: "update", occurred_at, commit }`
 - `permissions`: `merge`（取り込み先のオーナーで提案中）、`close`（取り込み先のオーナーか提案者で提案中）、
   `comment`（ログインしている）
 
@@ -972,7 +1019,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: `{ "ok": true, "commit": "<マージコミット>", "data": <提案> }`。`status` が `"merged"`、
   `merged_at` と `merged_commit_hash` が埋まる
-- `400`: `:id` が数値でない / `expected_head` が無い
+- `400`: `:id` が整数でない / `expected_head` が無い
 - `401`: トークンが未指定または無効
 - `403`: 取り込み先のオーナーではない
 - `404`: 提案が無い / 閲覧できない
@@ -1002,10 +1049,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 `:id` は**提案のID**。見られる人は提案の詳細と同じ。
 
-- `200`: `{ "ok": true, "data": { "comments": [...], "updates": [...] } }`
-  - `comments`: 古い順の `{ id, body, created_at, author }`
-  - `updates`: 提案を送ったあとに提案元のアレンジに入ったコミット（古い順、`GET /api/recipes/:id/commits` と同じ形）。
-    「ここを変えてくれたら取り込む」というコメントと、それに応えた変更を並べて見せるために返す
+- `200`: `{ "ok": true, "data": [...] }`。`GET /api/recipes/:id/pull-request` の `thread` と同じ形
 - `404`: 提案が無い / 閲覧できない
 
 ### POST /api/recipes/:id/pull-request/comments
@@ -1050,7 +1094,6 @@ Dolt にはコミットしない（`dolt_ignore`）。
 }
 ```
 
-- `400`: `title` が無い / `:id` が数値でない
+- `400`: `title` が無い / `:id` の形が違う
 - `401`: トークンが未指定または無効
-- `403`: 他人の非公開のレシピを指定した
-- `404`: レシピが無い
+- `404`: レシピが無い、または閲覧できない

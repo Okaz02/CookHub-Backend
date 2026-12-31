@@ -69,7 +69,7 @@ test('無効にしたアカウントのレシピ', { skip }, async (t) => {
 
     await t.test('提案した人と受け取った人は、提案をたどれる', async () => {
         const own = await get(`/recipes/${proposal.id}/pull-request`, reader);
-        assert.deepEqual([own.status, own.body.data.target_title, own.body.data.before], [200, null, null]);
+        assert.deepEqual([own.status, own.body.data.target_title, own.body.data.nutrition], [200, null, null]);
         const received = await get(`/recipes/${leaversProposal.id}/pull-request`, reader);
         assert.deepEqual([received.status, received.body.data.title], [200, '味を変えたい']);
         assert.equal((await get(`/recipes/${leaversProposal.id}/pull-request`, member)).status, 404);

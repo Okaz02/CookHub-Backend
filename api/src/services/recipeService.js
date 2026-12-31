@@ -17,8 +17,7 @@ const {
     forkSchema,
     portQuerySchema,
     searchQuerySchema,
-    setupTagQuerySchema,
-    ingredientQuerySchema,
+    suggestionQuerySchema,
     pullRequestSchema,
     issueSchema,
     commentSchema,
@@ -438,12 +437,12 @@ async function searchRecipes(query, viewerId = null) {
 }
 
 async function listSetupTags(query) {
-    const { q, limit } = v.parse(setupTagQuerySchema, query ?? {});
+    const { q, limit } = v.parse(suggestionQuerySchema, query ?? {});
     return { ok: true, data: await setupTagDb.listSetupTags(q, limit) };
 }
 
 async function listIngredients(query) {
-    const { q, limit } = v.parse(ingredientQuerySchema, query ?? {});
+    const { q, limit } = v.parse(suggestionQuerySchema, query ?? {});
     const used = await ingredientDb.listUsedNames(q, limit);
     const counts = new Map(used.map((item) => [item.name, item.count]));
     const names = [...new Set([...searchFoodNames(q), ...used.map((item) => item.name)])];
@@ -807,7 +806,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
-    const [before, { head, changes }, thread] = await Promise.all([
+    const [targetContent, { head, changes }, thread] = await Promise.all([
         toPermissions(target, viewerId).pull ? recipeContentDb.readContent(pool, target.recipe_id) : null,
         isOpen ? readProposedVersion(source, target) : { head: null, changes: null },
         buildProposalThread(pullRequest, source, viewerId)
@@ -818,9 +817,8 @@ async function getCheckedPullRequest(prId, viewerId = null) {
         ok: true,
         data: {
             ...proposal,
-            before,
             changes: toChangeSections(changes),
-            nutrition: numbers.proposalNumbers(before, changes),
+            nutrition: numbers.proposalNumbers(targetContent, changes),
             source_head: head,
             thread,
             permissions: {
