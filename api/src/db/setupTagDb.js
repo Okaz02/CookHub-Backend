@@ -1,8 +1,5 @@
 const { pool } = require('./pool');
-
-function escapeLike(value) {
-    return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
+const { escapeLike } = require('../utils/escapeLike');
 
 const DEFAULT_TOOLS = [
     'IH', 'ガス', '電子レンジ', 'オーブン', '火を使わない', 'フライパン', '鍋', '炊飯器', 'トースター', 'ミキサー', '蒸し器', '圧力鍋', 'ホットプレート'

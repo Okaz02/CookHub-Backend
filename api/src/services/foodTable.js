@@ -5,11 +5,10 @@ const { units } = require('../data/units.json');
 
 const UNIT_ALIASES = {
     ml: 'mL', cc: 'mL', l: 'L', グラム: 'g', キロ: 'kg',
-    大匙: '大さじ', 小匙: '小さじ', カップ: 'カップ', cup: 'カップ', ケ: '個', コ: '個'
+    大匙: '大さじ', 小匙: '小さじ', cup: 'カップ', ケ: '個', コ: '個'
 };
 
 const unitByName = new Map(units.map((unit) => [unit.name, unit]));
-const UNIT_NAMES = units.map((unit) => unit.name);
 
 function normalizeUnit(unit) {
     if (unit == null) {
@@ -20,10 +19,6 @@ function normalizeUnit(unit) {
         return null;
     }
     return unitByName.has(value) ? value : (UNIT_ALIASES[value] ?? UNIT_ALIASES[value.toLowerCase()] ?? value);
-}
-
-function isKnownUnit(unit) {
-    return unitByName.has(unit);
 }
 
 const isLeadingUnit = (unit) => unitByName.get(unit)?.prefix === true;
@@ -145,6 +140,11 @@ function round(value, digits = 1) {
     return Math.round(value * scale) / scale;
 }
 
+function toRoundedGrams(line) {
+    const grams = toGrams(line);
+    return grams === null ? null : round(grams);
+}
+
 /**
  * Salt (食塩相当量) and 糖質 (利用可能炭水化物) for a whole recipe, per serving when servings is set.
  * Lines that cannot be counted are listed so the total is never mistaken for complete.
@@ -263,15 +263,13 @@ function scaleIngredient(item, ratio, { grams = false } = {}) {
 }
 
 module.exports = {
-    UNIT_NAMES,
     normalizeUnit,
-    isKnownUnit,
     parseAmountText,
     formatAmountText,
-    nameKey,
     findFood,
     gramsPerMl,
-    toGrams,
+    round,
+    toRoundedGrams,
     nutritionOf,
     nutritionDelta,
     scaleIngredient

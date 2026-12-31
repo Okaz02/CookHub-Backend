@@ -3,6 +3,7 @@ const { httpError } = require('../utils/httpError');
 const { withTransaction, withVersionedTransaction } = require('./transaction');
 const content = require('./recipeContentDb');
 const { generatePublicId } = require('../utils/publicId');
+const { escapeLike } = require('../utils/escapeLike');
 
 function collaboratorIdsColumn(recipeAlias, role = null) {
     const roleFilter = role ? ` AND c.role = '${role}'` : '';
@@ -125,10 +126,6 @@ async function listPopularRecipes(limit) {
         ),
         [limit]
     );
-}
-
-function escapeLike(value) {
-    return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 const TOOL_MATCH = `JOIN (

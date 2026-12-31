@@ -2,6 +2,7 @@ const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { comparableUsername } = require('../utils/comparableUsername');
+const { escapeLike } = require('../utils/escapeLike');
 
 const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
@@ -144,7 +145,7 @@ async function setFollow(followerId, followeeId, following) {
 }
 
 async function searchAccounts(query, limit) {
-    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const pattern = `%${escapeLike(query)}%`;
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url
          FROM accounts a

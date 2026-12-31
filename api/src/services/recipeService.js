@@ -64,14 +64,6 @@ async function requireVisibleRow(recipeId, viewerId) {
     return row;
 }
 
-async function requireMember(recipeId, viewerId, action) {
-    const row = await requireVisibleRow(recipeId, viewerId);
-    if (!isMember(row.user_id, row.collaborator_ids, viewerId)) {
-        throw httpError(403, `このレシピを${action}する権限がありません`);
-    }
-    return row;
-}
-
 function canViewParent(row, viewerId) {
     return row.parent_public_id != null
         && canView(row.parent_owner_id, row.parent_collaborator_ids, row.parent_is_public, viewerId);
@@ -83,7 +75,7 @@ function withoutHiddenParent(message, parentIsVisible) {
     return !parentIsVisible && message?.startsWith(FORK_MESSAGE_PREFIX) ? 'アレンジを作成' : message;
 }
 
-function toOwner(row) {
+function toPerson(row) {
     return { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) };
 }
 
@@ -96,7 +88,7 @@ function toRecipe(row, viewerId = null) {
         thumbnail: uploadedImageOrNull(row.thumbnail),
         servings: row.servings,
         visibility: row.visibility,
-        owner: toOwner(row),
+        owner: toPerson(row),
         permissions: toPermissions(row, viewerId),
         is_fork: row.parent_recipe_id != null,
         parent_recipe_id: parentIsVisible ? row.parent_public_id : null,
@@ -118,8 +110,10 @@ function toCommit(row, parentIsVisible) {
     };
 }
 
-function sameSet(a, b) {
-    return a.length === b.length && a.every((item) => b.includes(item));
+function hasSameSetup(left, right) {
+    return left.servings === right.servings
+        && left.tools.length === right.tools.length
+        && left.tools.every((tool) => right.tools.includes(tool));
 }
 
 // A fork that changes servings or tools is labelled a "port"; anything else is an arrangement.
@@ -130,9 +124,8 @@ function toVariant(row, setup, parentRow, parentSetup) {
     if (!parentRow) {
         return 'arrange';
     }
-    const changed = row.servings !== parentRow.servings
-        || !sameSet(setup.tools, parentSetup.tools);
-    return changed ? 'port' : 'arrange';
+    const isUnchanged = hasSameSetup({ servings: row.servings, tools: setup.tools }, { servings: parentRow.servings, tools: parentSetup.tools });
+    return isUnchanged ? 'arrange' : 'port';
 }
 
 async function requireRecipe(recipeId, viewerId, permission, action) {
@@ -145,6 +138,7 @@ async function requireRecipe(recipeId, viewerId, permission, action) {
 
 const requireViewable = (recipeId, viewerId) => requireRecipe(recipeId, viewerId, 'pull', '閲覧');
 const requireEditable = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'push', action);
+const requireMember = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'member', action);
 const requireAdmin = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'admin', action);
 
 const PULL_REQUEST_NOT_FOUND = 'プルリクエストが見つかりません';
@@ -175,7 +169,7 @@ async function describeRecipe(row, viewerId) {
         nutrition: numbers.nutritionFor(content),
         steps: content.steps,
         variant: toVariant(row, content, parent, toolsById.get(parentId)),
-        parent: parent && { id: parent.public_id, title: parent.title, owner: toOwner(parent) },
+        parent: parent && { id: parent.public_id, title: parent.title, owner: toPerson(parent) },
         starred
     };
 }
@@ -193,10 +187,6 @@ async function getSavedRecipe(recipeId, viewerId) {
 }
 
 const RECENT_COMMITS_COUNT = 5;
-
-function hasSameSetup(left, right) {
-    return left.servings === right.servings && sameSet(left.tools, right.tools);
-}
 
 // The most liked version of each other serving size, fewest servings first.
 function mostLikedPerOtherServings(nodes, current) {
@@ -401,7 +391,6 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
 async function deleteCheckedRecipe(userId, recipeId) {
     const existing = await requireAdmin(recipeId, userId, '削除');
     const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `レシピを削除: ${existing.title}`);
-    const toolsById = await recipeContentDb.listToolsByRecipeIds(tools.length > 0 ? recipeRows.map((row) => row.recipe_id) : []);
     return { ok: true, commit, data: { id: existing.public_id } };
 }
 
@@ -412,6 +401,7 @@ async function searchRecipes(query, viewerId = null) {
         recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, limit),
         q ? searchUsers({ q }) : { data: [] }
     ]);
+    const toolsById = await recipeContentDb.listToolsByRecipeIds(tools.length > 0 ? recipeRows.map((row) => row.recipe_id) : []);
     return {
         ok: true,
         data: {
@@ -445,7 +435,7 @@ function toEvent(row, viewerId) {
         feed_note: withoutHiddenParent(row.feed_note ?? null, parentIsVisible),
         commit: row.commit_hash,
         created_at: row.created_at,
-        actor: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) },
+        actor: toPerson(row),
         recipe: { id: row.public_id, title: row.title, thumbnail: uploadedImageOrNull(row.thumbnail) }
     };
 }
@@ -533,9 +523,7 @@ async function listMyRecipes(userId) {
 
 function toCollaborator(row) {
     return {
-        user_id: row.user_id,
-        username: row.username,
-        avatar_url: uploadedImageOrNull(row.avatar_url),
+        ...toPerson(row),
         role: row.role,
         created_at: row.created_at
     };
@@ -549,7 +537,7 @@ async function listCheckedCollaborators(recipeId, viewerId = null) {
         recipeDb.listCollaborators(recipeId),
         toPermissions(recipe, viewerId).admin ? accountDb.listFollowing(viewerId) : []
     ]);
-    return { ok: true, data: { owner: toOwner(recipe), collaborators: rows.map(toCollaborator), followed_users: followedUsers } };
+    return { ok: true, data: { owner: toPerson(recipe), collaborators: rows.map(toCollaborator), followed_users: followedUsers } };
 }
 
 async function addCheckedCollaborator(userId, recipeId, payload = {}) {
@@ -696,7 +684,7 @@ function toPullRequest(row, viewerId = null) {
         updated_at: row.updated_at,
         merged_at: row.merged_at,
         closed_at: row.closed_at,
-        proposer: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) },
+        proposer: toPerson(row),
         source_title: canViewSource ? row.source_title : null,
         target_title: canViewTarget ? row.target_title : null
     };
@@ -787,7 +775,7 @@ function toComment(row) {
         id: row.id,
         body: row.body,
         created_at: row.created_at,
-        author: { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) }
+        author: toPerson(row)
     };
 }
 

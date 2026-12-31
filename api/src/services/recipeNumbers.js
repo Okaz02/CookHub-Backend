@@ -1,14 +1,12 @@
 // Grams and salt / 糖質 for recipe contents, their versions and proposals.
-const { findFood, gramsPerMl, toGrams, nutritionOf, nutritionDelta, scaleIngredient } = require('./foodTable');
-
-const roundGrams = (value) => (value == null ? null : Math.round(value * 10) / 10);
+const { findFood, gramsPerMl, toRoundedGrams, nutritionOf, nutritionDelta, scaleIngredient } = require('./foodTable');
 
 function describeIngredient(item) {
     const match = findFood(item.name);
     return {
         ...item,
         amount: item.amount == null ? null : Number(item.amount),
-        grams: roundGrams(toGrams(item)),
+        grams: toRoundedGrams(item),
         grams_per_ml: gramsPerMl(match?.food),
         grams_per_piece: match?.food.pieces?.[item.unit] ?? null,
         food: match ? { code: match.food.code, name: match.food.label, exact: match.exact } : null
@@ -73,6 +71,5 @@ module.exports = {
     portContent,
     describeIngredients,
     nutritionFor,
-    applyChangesToContent,
     proposalNumbers
 };
