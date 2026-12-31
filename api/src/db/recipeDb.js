@@ -143,8 +143,8 @@ const TOOL_MATCH = `JOIN (
 async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
-
     const hasTools = tools.length > 0;
+
     if (q) {
         const pattern = `%${escapeLike(q)}%`;
         conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
@@ -161,8 +161,8 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
          FROM recipes r
          JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
          JOIN accounts a ON a.user_id = r.owner_id
-         WHERE ${conditions.join(' AND ')}
          ${hasTools ? TOOL_MATCH : ''}
+         WHERE ${conditions.join(' AND ')}
          ORDER BY ${hasTools ? 'tool_match.missing_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC
          LIMIT ?`,
         [...(hasTools ? [tools, tools] : []), ...params, limit]
