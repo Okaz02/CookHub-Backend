@@ -1520,7 +1520,7 @@ components:
         expected_head:
           type: [string, 'null']
           maxLength: 64
-          description: 編集を始めたときのコミット。そのあとに変更されていれば 409 で断る。null か省略なら確かめない
+          description: 編集を始めたときのコミット。そのあとに中身が変更されていれば 409 で断る。null か省略なら確かめない
 
     Collaborator:
       allOf:
