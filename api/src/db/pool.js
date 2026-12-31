@@ -10,7 +10,7 @@ const connectionConfig = {
     timezone: 'Z',
     decimalNumbers: true,
     typeCast(field, next) {
-        if (field.type === 'TINY' && field.length === 1) {
+        if (field.type === 'TINY') {
             const value = field.string();
             return value === null ? null : value === '1';
         }
