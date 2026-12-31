@@ -6,7 +6,7 @@ function describeIngredient(item) {
     return {
         ...item,
         amount: item.amount == null ? null : Number(item.amount),
-        grams: toRoundedGrams(item),
+        grams: toRoundedGrams(item, match?.food ?? null),
         grams_per_ml: gramsPerMl(match?.food),
         grams_per_piece: match?.food.pieces?.[item.unit] ?? null,
         food: match ? { code: match.food.code, name: match.food.label, exact: match.exact } : null

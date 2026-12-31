@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
+const { findFood, parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
 
 const LONGEST_BODY = 200_000;
 
@@ -17,6 +17,12 @@ test('長い空白をはさんだ分量でも、読み取りの時間は長さ�
     for (const text of [`a${spaces}a`, `1${spaces}1`, `大さじ${spaces}a`]) {
         assert.ok(millisecondsFor(() => parseAmountText(text)) < 500, `${text.slice(0, 3).trim()} …`);
     }
+});
+
+test('1文字が何文字にも広がる名前は、広げたあとの255文字だけで探す', () => {
+    const letterOf18 = '\uFDFA';
+    assert.equal(findFood(`${letterOf18.repeat(2)}砂糖`).food.names.includes('砂糖'), true);
+    assert.equal(findFood(`${letterOf18.repeat(15)}砂糖`), null);
 });
 
 test('分量の読み取り方は変わらない', () => {

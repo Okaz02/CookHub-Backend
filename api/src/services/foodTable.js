@@ -3,6 +3,8 @@
 const jpFoods = require('../data/jp-foods.json');
 const { units } = require('../data/units.json');
 
+const MAX_NAME_LENGTH = 255;
+
 const UNIT_ALIASES = {
     ml: 'mL', cc: 'mL', l: 'L', グラム: 'g', キロ: 'kg',
     大匙: '大さじ', 小匙: '小さじ', cup: 'カップ', ケ: '個', コ: '個'
@@ -80,7 +82,7 @@ function toHiragana(text) {
 
 // "玉ねぎ（みじん切り）" and "タマネギ" both become "玉ねぎ"-like keys.
 function nameKey(name) {
-    return toHiragana(String(name).normalize('NFKC'))
+    return toHiragana(String(name).normalize('NFKC').slice(0, MAX_NAME_LENGTH))
         .replace(/\([^)]*\)|【[^】]*】|\[[^\]]*\]/g, '')
         .replace(/[\s・]/g, '');
 }
@@ -117,13 +119,12 @@ function gramsPerMl(food) {
 }
 
 // Grams of one ingredient line, or null when it cannot be weighed (少々, unknown pieces, ...).
-function toGrams({ name, amount, unit }) {
+function toGrams({ name, amount, unit }, food = findFood(name)?.food ?? null) {
     const value = amount == null ? null : Number(amount);
     if (value == null || !Number.isFinite(value)) {
         return null;
     }
     const definition = unitByName.get(normalizeUnit(unit));
-    const food = findFood(name)?.food ?? null;
     if (definition?.group === 'weight') {
         return value * definition.factor;
     }
@@ -140,8 +141,8 @@ function round(value, digits = 1) {
     return Math.round(value * scale) / scale;
 }
 
-function toRoundedGrams(line) {
-    const grams = toGrams(line);
+function toRoundedGrams(line, food) {
+    const grams = toGrams(line, food);
     return grams === null ? null : round(grams);
 }
 
@@ -162,7 +163,7 @@ function nutritionOf(ingredients = [], servings = null) {
             unknown.push(item.name);
             continue;
         }
-        const grams = toGrams(item);
+        const grams = toGrams(item, match.food);
         if (grams == null) {
             unmeasured.push(item.name);
             continue;
