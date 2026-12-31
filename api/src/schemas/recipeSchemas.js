@@ -172,7 +172,7 @@ const ownListsSchema = screenListsSchema(['original_recipes', 'arrangements', 'r
 const myRecipeListsSchema = screenListsSchema(['public_recipes', 'private_recipes', 'shared_recipes']);
 const recipeListsSchema = screenListsSchema(['arrangements', 'other_setup_recipes', 'pull_requests']);
 
-const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
+const queryText = (max = 100) => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(max)), '');
 
 // tools (comma separated) and tool (repeated, commas kept) are read as one list; an empty list does not filter.
 const searchQuerySchema = v.pipe(
@@ -202,7 +202,7 @@ const suggestionQuerySchema = v.object({
     limit: queryNumber(50, 20)
 });
 
-const ingredientQuerySchema = v.object({ q: queryText() });
+const ingredientQuerySchema = v.object({ q: queryText(255) });
 
 const userSearchSchema = v.object({
     q: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
