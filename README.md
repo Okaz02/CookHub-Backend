@@ -356,7 +356,7 @@ IPv6 は /64 を1つのIPとして数える。
 | 1人の画像の合計 | `UPLOAD_ACCOUNT_BYTES`（超えると `409`） |
 | 同時に受け取る画像 | 1人4枚、全体で40枚。残りは順番を待ち、1人の待ちが40枚を超えると `429` |
 | ホームの人気・活発の一覧 | 1人のレシピは3件まで |
-| 一覧で返す件数 | レシピ・フォローは1000件、提案は新しい100件、コメントは新しい200件 |
+| 一度に返す一覧の件数 | 30件。続きは[一覧の続き](#一覧の続き)のとおり。提案のコメントは新しい200件 |
 | 一覧で返す長い文 | `description` と提案の `content` は先頭の200文字。全部は詳細で返す |
 
 制限の記録は `rate_limit_hits` テーブルに持つので、APIを複数台で動かしても合算して数える。
@@ -395,23 +395,23 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録 |
 | PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |
 | DELETE | `/api/users/me/kitchens/:kitchenId` | 必須 | なし | マイキッチンを削除 |
-| GET | `/api/users/:username` | 任意 | なし | プロフィール・集計値・レシピ |
-| GET | `/api/users/:username/recipes?sort=` | 任意 | なし | そのユーザーのレシピ一覧 |
-| GET | `/api/users/:username/followers` | 任意 | なし | フォロワーの一覧 |
-| GET | `/api/users/:username/following` | 任意 | なし | フォロー中のユーザーの一覧 |
+| GET | `/api/users/:username?list=&offset=&limit=` | 任意 | なし | プロフィール・集計値・レシピ |
+| GET | `/api/users/:username/recipes?sort=&offset=&limit=` | 任意 | なし | そのユーザーのレシピ一覧 |
+| GET | `/api/users/:username/followers?offset=&limit=` | 任意 | なし | フォロワーの一覧 |
+| GET | `/api/users/:username/following?offset=&limit=` | 任意 | なし | フォロー中のユーザーの一覧 |
 | POST | `/api/users/:username/follow` | 必須 | なし | フォロー |
 | DELETE | `/api/users/:username/follow` | 必須 | なし | フォロー解除 |
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
 | PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
-| GET | `/api/recipes/home` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
-| GET | `/api/recipes/search?q=&tools=&tool=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
+| GET | `/api/recipes/home?list=&offset=&limit=` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
+| GET | `/api/recipes/search?q=&tools=&tool=&servings=&offset=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
 | GET | `/api/recipes/ingredients?q=` | 任意 | なし | 材料名が食品の辞書にあるか |
-| GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
-| GET | `/api/recipes/:id` | 任意 | なし | レシピ詳細 |
+| GET | `/api/recipes/mine?list=&offset=&limit=` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
+| GET | `/api/recipes/:id?list=&offset=&limit=` | 任意 | なし | レシピ詳細 |
 | GET | `/api/recipes/:id/edit` | 必須 | なし | 編集フォームの形のレシピ（分量は `"200g"` のような1つの文字列。`visibility` はオーナー以外には null） |
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
-| GET | `/api/recipes/:id/commits` | 任意 | なし | 変更履歴の一覧 |
+| GET | `/api/recipes/:id/commits?offset=&limit=` | 任意 | なし | 変更履歴の一覧 |
 | GET | `/api/recipes/:id/commits/:commitId` | 任意 | なし | 変更履歴1件の詳細（その時点のレシピを含む） |
 | POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（メンバーのみ） |
 | GET | `/api/recipes/:id/family` | 任意 | なし | 派生ツリー（家系図） |
@@ -515,8 +515,8 @@ IPv6 は /64 を1つのIPとして数える。
 
 必要なもの: **トークンのみ**。`GET /api/users/:username` の自分の値（非公開のレシピも含む）に、次のキーが加わる。
 
-- `received_pull_requests`: 自分のレシピに届いた提案。提案中（`open`）を先にして、新しい順に最大100件
-- `sent_pull_requests`: 自分が送った提案。新しい順に最大100件
+- `received_pull_requests`: 自分のレシピに届いた提案。提案中（`open`）を先にして、新しい順
+- `sent_pull_requests`: 自分が送った提案。新しい順
 
 ### PATCH /api/users/me
 
@@ -687,6 +687,38 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `403`: 編集できるメンバーではない
 - `404`: レシピが無い、または閲覧できない
 
+### 一覧の続き
+
+長くなる一覧は30件ずつ返す。続きがあるかは、`data` の横の `has_more` で分かる。
+
+| クエリ | 意味 |
+| --- | --- |
+| `offset` | 何件目のあとから返すか（デフォルト0）。続きを取るときは、受け取った件数を送る |
+| `limit` | 何件返すか（1〜1000、デフォルト30）。`GET /api/recipes/search` は100まで |
+| `list` | 一覧をいくつも返すAPIで、返してほしい一覧の名前。付けると、その一覧だけを返す |
+
+一覧を1つ返すAPIの `has_more` は真偽値、いくつも返すAPIの `has_more` は一覧の名前ごとの真偽値になる。
+決まりから外れた値は `400`。
+
+| API | `list` に書ける名前 |
+| --- | --- |
+| `GET /api/recipes/home` | `feed_events` `active_recipes` `popular_recipes` |
+| `GET /api/recipes/mine` | `public_recipes` `private_recipes` `shared_recipes` |
+| `GET /api/recipes/:id` | `arrangements` `other_setup_recipes` `pull_requests` |
+| `GET /api/users/me` | `original_recipes` `arrangements` `received_pull_requests` `sent_pull_requests` |
+| `GET /api/users/:username` | `original_recipes` `arrangements` |
+| `GET /api/recipes/search` | なし。`offset` が0のときだけ `users` も返す |
+| `GET /api/recipes/:id/commits`、`GET /api/users/:username/recipes`・`followers`・`following` | なし（一覧は1つ） |
+
+`GET /api/recipes/home?list=popular_recipes&offset=30` の応答はこの形。
+
+```json
+{ "ok": true, "data": { "popular_recipes": [] }, "has_more": { "popular_recipes": false } }
+```
+
+`GET /api/recipes/mine`・`GET /api/recipes/:id`・`GET /api/users/me` は、`list` を付けなければ `totals` に
+一覧の名前ごとの全部の件数も入れる（`GET /api/users/me` は提案の2つだけ）。
+
 ### レシピ一覧の形
 
 レシピを並べて返すAPIの各要素はこの形。
@@ -727,8 +759,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 | 一覧 | 対象と並び順 |
 | --- | --- |
-| `GET /api/recipes/home` の `popular_recipes` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順）に最大100件 |
-| `GET /api/recipes/home` の `active_recipes` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順）に最大100件 |
+| `GET /api/recipes/home` の `popular_recipes` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順） |
+| `GET /api/recipes/home` の `active_recipes` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順） |
 | `GET /api/recipes/search` の `recipes` | 閲覧者が見られるレシピのうち、下の条件にすべて合うものを、いいねの多い順（同数なら更新日時の新しい順）。`tools` を付けたときは、一致した器具の多い順、次にほかの器具の少ない順が先 |
 | `GET /api/recipes/mine` | `public_recipes` / `private_recipes`（自分がオーナーのもの）と `shared_recipes`（共同編集者になっているもの）。それぞれ更新日時の新しい順 |
 
@@ -741,7 +773,6 @@ Dolt にはコミットしない（`dolt_ignore`）。
 | `tools` | カンマ区切りの器具名。1つでも使うレシピを、一致した数の多い順に出す。この中でレシピが使わないものは、各レシピの `missing_tools` に入る。器具を書いていないレシピは出てこない |
 | `tool` | 器具名を1つ。繰り返して書ける（`tool=鍋&tool=IH`）。名前にカンマが入っていても区切らない。`tools` と合わせて使う |
 | `servings` | 人数（1〜99）がちょうど同じ |
-| `limit` | 1〜100、デフォルト50 |
 
 `tools` は1つ100文字まで、30個まで。
 
@@ -754,10 +785,10 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### GET /api/recipes/home
 
-必要なもの: **なし**。ホーム画面に出す3つの一覧をまとめて返す。未ログインなら `feed_events` は空になる。
+必要なもの: **なし**。ホーム画面に出す一覧をまとめて返す。未ログインなら `feed_events` は空になる。
 
 - `popular_recipes` / `active_recipes`: 上の表のレシピ
-- `feed_events`: フォロー中のユーザーが公開レシピに加えた変更（`recipe_events`）を、新しい順に最大100件。
+- `feed_events`: フォロー中のユーザーが公開レシピに加えた変更（`recipe_events`）を、新しい順に。
   他人のレシピへの編集・取り込みも、そのユーザーの操作として入る
 
 `feed_events` の1件はこの形。
@@ -800,9 +831,9 @@ Dolt にはコミットしない（`dolt_ignore`）。
   - `starred`: 閲覧者がいいね済みか
   - `arrangements` / `other_setup_recipes` / `serving_variants`: 家系図の近いレシピから選んだ、直接のアレンジ / 人数や器具の違うもの /
     ほかの人数ごとに一番いいねの多いもの
-  - `pull_requests`: 届いた[提案](#提案プルリクエストの形)の新しい100件。`open_pull_requests_count` は提案中の数
+  - `pull_requests`: 届いた[提案](#提案プルリクエストの形)。新しい順。`open_pull_requests_count` は提案中の数
   - `pending_proposal`: このレシピから出していて、まだ提案中の提案。無いか、オーナー以外が見たときは `null`
-  - `recent_commits`: 新しい5件のコミット。`commits_count` は件数（最大100）
+  - `recent_commits`: 新しい5件のコミット。`commits_count` は全部の件数
 - `400`: `:id` の形が違う
 - `404`: レシピが無い、または閲覧できない
 
@@ -836,7 +867,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 必要なもの: `GET /api/recipes/:id` と同じ。
 
 - `200`: そのレシピの中身（タイトル・説明・人数・器具・材料・手順のどれか）に触れたコミットを
-  新しい順に最大100件。いいねやメンバーの変更はコミットにならないので出てこない
+  新しい順に。いいねやメンバーの変更はコミットにならないので出てこない
 - `400` / `404`: `GET /api/recipes/:id` と同じ
 
 コミット1件はこの形。`GET /api/recipes/:id` の `latest_commit` も同じ。
@@ -901,7 +932,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 一度に返すのは最大2000件で、超えた場合は `truncated` が `true` になる。
 閲覧者が見られないレシピ（他人の非公開）は `nodes` に入らない。`tree_parent_id` は
 見えている中で一番近い祖先の ID で、間の非公開レシピは飛ばしてつなぐ。
-`variant` の決め方は `GET /api/recipes/:id` と同じ。レシピ詳細に付く `arrangements` などは、このうち近い500件までから選ぶ。
+`variant` の決め方は `GET /api/recipes/:id` と同じ。レシピ詳細に付く `arrangements` などは、この2000件までから選ぶ。
 
 ### POST /api/recipes/:id/star / DELETE /api/recipes/:id/star
 
@@ -916,7 +947,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 メンバー以外には見せない。
 
 - `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null }, "collaborators": [{ "user_id": 2, "username": "sato", "avatar_url": null, "role": "editor", "created_at": "..." }], "followed_users": [] } }`。
-  `followed_users` はオーナーが見たときだけ、フォロー中の人（`GET /api/users/:username/following` と同じ形）が入る
+  `followed_users` はオーナーが見たときだけ、フォロー中の人（`GET /api/users/:username/following` と同じ形）が新しい順に120人まで入る
 - `403`: メンバーではない
 - `404`: レシピが無い
 

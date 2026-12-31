@@ -57,8 +57,6 @@ const recipeSelect = (description) => `
 const RECIPE_SELECT = recipeSelect('rc.description');
 const RECIPE_LIST_SELECT = recipeSelect(`LEFT(rc.description, ${EXCERPT_LENGTH})`);
 
-const MAX_LISTED_RECIPES = 1000;
-const MAX_LISTED_PULL_REQUESTS = 100;
 const MAX_LISTED_COMMENTS = 200;
 
 const VISIBLE_TO = `(${isPublic('r', 'a')} OR r.owner_id = ?
@@ -113,18 +111,20 @@ function rankedWithinOwner(scoredRecipes) {
          ) ranked
          WHERE rank_within_owner <= ${MAX_RANKED_PER_OWNER}
          ORDER BY score DESC, updated_at DESC, recipe_id DESC
-         LIMIT ?`;
+         LIMIT ? OFFSET ?`;
 }
 
-async function listPopularRecipes(limit) {
+async function listPopularRecipes({ offset, limit }) {
     return listRecipesSelectedBy(
         rankedWithinOwner(
-            `SELECT r.recipe_id, r.owner_id, r.updated_at, ${STARS_COUNT} AS score
+            `SELECT r.recipe_id, r.owner_id, r.updated_at, COALESCE(liked.stars_count, 0) AS score
              FROM recipes r
              JOIN accounts a ON a.user_id = r.owner_id
+             LEFT JOIN (SELECT recipe_id, COUNT(*) AS stars_count FROM recipe_stars GROUP BY recipe_id) liked
+                 ON liked.recipe_id = r.recipe_id
              WHERE ${isPublic('r', 'a')}`
         ),
-        [limit]
+        [limit, offset]
     );
 }
 
@@ -137,7 +137,7 @@ const TOOL_MATCH = `JOIN (
 ) tool_match ON tool_match.recipe_id = r.recipe_id`;
 
 // tools: recipes that use at least one of them, most matches first, then fewest other tools (empty = no filter).
-async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
+async function searchRecipes({ q, tools, servings = null }, viewerId, { offset, limit }) {
     const conditions = [VISIBLE_TO];
     const params = [...visibleParams(viewerId)];
     const hasTools = tools.length > 0;
@@ -160,13 +160,13 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, limit) {
          JOIN accounts a ON a.user_id = r.owner_id
          ${hasTools ? TOOL_MATCH : ''}
          WHERE ${conditions.join(' AND ')}
-         ORDER BY ${hasTools ? 'tool_match.matched_count DESC, tool_match.tool_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC
-         LIMIT ?`,
-        [...(hasTools ? [tools] : []), ...params, limit]
+         ORDER BY ${hasTools ? 'tool_match.matched_count DESC, tool_match.tool_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC, r.recipe_id DESC
+         LIMIT ? OFFSET ?`,
+        [...(hasTools ? [tools] : []), ...params, limit, offset]
     );
 }
 
-async function listActiveRecipes(days, limit) {
+async function listActiveRecipes(days, { offset, limit }) {
     return listRecipesSelectedBy(
         rankedWithinOwner(
             `SELECT r.recipe_id, r.owner_id, r.updated_at, COUNT(*) AS score
@@ -181,7 +181,7 @@ async function listActiveRecipes(days, limit) {
              WHERE ${isPublic('r', 'a')}
              GROUP BY r.recipe_id, r.owner_id, r.updated_at`
         ),
-        [days, days, limit]
+        [days, days, limit, offset]
     );
 }
 
@@ -233,7 +233,7 @@ async function listLatestArrangements(ownerId, parentRecipeIds) {
     return new Map(rows.map((row) => [row.parent_recipe_id, { id: row.public_id, title: row.title }]));
 }
 
-async function listFeed(userId, limit) {
+async function listFeed(userId, { offset, limit }) {
     const [rows] = await pool.query(
         `SELECT e.id, r.public_id, e.kind, e.message, e.feed_note, e.commit_hash, e.created_at,
                 a.user_id, a.username, a.avatar_url,
@@ -247,8 +247,8 @@ async function listFeed(userId, limit) {
          JOIN recipe_contents rc ON rc.recipe_id = e.recipe_id${PARENT_JOINS}
          WHERE ${isPublic('r', 'ra')}
          ORDER BY e.id DESC
-         LIMIT ?`,
-        [userId, limit]
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows;
 }
@@ -264,26 +264,45 @@ async function recordEvent(connection, { recipeId, actorId, kind, message, feedN
     }
 }
 
-async function listRecipesByOwner(ownerId, viewerId) {
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT}
-         WHERE r.owner_id = ? AND ${VISIBLE_TO}
-         ORDER BY r.updated_at DESC
-         LIMIT ?`,
-        [ownerId, ...visibleParams(viewerId), MAX_LISTED_RECIPES]
+const OWNER_RECIPE_KINDS = {
+    original: 'r.parent_recipe_id IS NULL',
+    arrangement: 'r.parent_recipe_id IS NOT NULL',
+    public: "r.visibility = 'public'",
+    private: "r.visibility = 'private'"
+};
+
+async function listRecipesByOwner(ownerId, viewerId, { kind = null, sort = 'updated', offset, limit }) {
+    return listRecipesSelectedBy(
+        `SELECT r.recipe_id
+         FROM recipes r
+         JOIN accounts a ON a.user_id = r.owner_id
+         WHERE r.owner_id = ? AND ${VISIBLE_TO} ${kind ? `AND ${OWNER_RECIPE_KINDS[kind]}` : ''}
+         ORDER BY ${sort === 'stars' ? `${STARS_COUNT} DESC,` : ''} r.updated_at DESC, r.recipe_id DESC
+         LIMIT ? OFFSET ?`,
+        [ownerId, ...visibleParams(viewerId), limit, offset]
     );
-    return rows;
 }
 
-async function listRecipesSharedWith(userId) {
-    const [rows] = await pool.query(
-        `${RECIPE_LIST_SELECT}
-         JOIN recipe_collaborators m ON m.recipe_id = r.recipe_id AND m.user_id = ?
-         ORDER BY r.updated_at DESC
-         LIMIT ?`,
-        [userId, MAX_LISTED_RECIPES]
+async function listRecipesSharedWith(userId, { offset, limit }) {
+    return listRecipesSelectedBy(
+        `SELECT r.recipe_id
+         FROM recipe_collaborators m
+         JOIN recipes r ON r.recipe_id = m.recipe_id
+         WHERE m.user_id = ?
+         ORDER BY r.updated_at DESC, r.recipe_id DESC
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
-    return rows;
+}
+
+async function countOwnAndSharedRecipes(userId) {
+    const [rows] = await pool.query(
+        `SELECT (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'public') AS public_count,
+                (SELECT COUNT(*) FROM recipes WHERE owner_id = ? AND visibility = 'private') AS private_count,
+                (SELECT COUNT(*) FROM recipe_collaborators WHERE user_id = ?) AS shared_count`,
+        [userId, userId, userId]
+    );
+    return { public: Number(rows[0].public_count), private: Number(rows[0].private_count), shared: Number(rows[0].shared_count) };
 }
 
 async function listFamilyIds(recipeId, limit) {
@@ -312,6 +331,22 @@ async function listFamilyIds(recipeId, limit) {
         descendants.forEach((row) => ids.add(row.recipe_id));
     }
     return { recipeIds: [...ids].slice(0, limit), truncated: ids.size > limit };
+}
+
+async function listFamilyMembers(recipeIds, viewerId) {
+    const [rows] = await pool.query(
+        `SELECT r.recipe_id, r.public_id, r.parent_recipe_id, rc.servings,
+                COALESCE(liked.stars_count, 0) AS stars_count, ${VISIBLE_TO} AS is_visible
+         FROM recipes r
+         JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
+         JOIN accounts a ON a.user_id = r.owner_id
+         LEFT JOIN (SELECT recipe_id, COUNT(*) AS stars_count FROM recipe_stars WHERE recipe_id IN (?) GROUP BY recipe_id) liked
+             ON liked.recipe_id = r.recipe_id
+         WHERE r.recipe_id IN (?)
+         ORDER BY r.recipe_id`,
+        [...visibleParams(viewerId), recipeIds, recipeIds]
+    );
+    return rows;
 }
 
 async function listRecipesByIds(recipeIds) {
@@ -511,20 +546,20 @@ async function getPullRequest(prId) {
     return rows[0] || null;
 }
 
-async function listPullRequestsByTarget(recipeId) {
+async function listPullRequestsByTarget(recipeId, { offset, limit }) {
     const [rows] = await pool.query(
-        `${PULL_REQUEST_LIST_SELECT} WHERE p.target_recipe_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        [recipeId, MAX_LISTED_PULL_REQUESTS]
+        `${PULL_REQUEST_LIST_SELECT} WHERE p.target_recipe_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+        [recipeId, limit, offset]
     );
     return rows;
 }
 
-async function countOpenPullRequests(recipeId) {
+async function countPullRequestsByTarget(recipeId) {
     const [rows] = await pool.query(
-        "SELECT COUNT(*) AS open_count FROM recipe_pull_requests WHERE target_recipe_id = ? AND status = 'open'",
+        "SELECT COUNT(*) AS all_count, COALESCE(SUM(status = 'open'), 0) AS open_count FROM recipe_pull_requests WHERE target_recipe_id = ?",
         [recipeId]
     );
-    return Number(rows[0].open_count);
+    return { all: Number(rows[0].all_count), open: Number(rows[0].open_count) };
 }
 
 async function getOpenPullRequestFrom(sourceRecipeId) {
@@ -535,20 +570,31 @@ async function getOpenPullRequestFrom(sourceRecipeId) {
     return rows[0] || null;
 }
 
-async function listPullRequestsByUser(userId) {
+async function listPullRequestsByUser(userId, { offset, limit }) {
     const [rows] = await pool.query(
-        `${PULL_REQUEST_LIST_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        [userId, MAX_LISTED_PULL_REQUESTS]
+        `${PULL_REQUEST_LIST_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows;
 }
 
-async function listPullRequestsReceived(userId) {
+async function listPullRequestsReceived(userId, { offset, limit }) {
     const [rows] = await pool.query(
-        `${PULL_REQUEST_LIST_SELECT} WHERE t.owner_id = ? ORDER BY p.status = 'open' DESC, p.created_at DESC, p.id DESC LIMIT ?`,
-        [userId, MAX_LISTED_PULL_REQUESTS]
+        `${PULL_REQUEST_LIST_SELECT} WHERE t.owner_id = ? ORDER BY p.status = 'open' DESC, p.created_at DESC, p.id DESC LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows;
+}
+
+async function countPullRequestsReceived(userId) {
+    const [rows] = await pool.query(
+        `SELECT COUNT(*) AS received_count
+         FROM recipe_pull_requests p
+         JOIN recipes t ON t.recipe_id = p.target_recipe_id
+         WHERE t.owner_id = ?`,
+        [userId]
+    );
+    return Number(rows[0].received_count);
 }
 
 async function createPullRequest(sourceRecipeId, targetRecipeId, userId, { title, content: body }) {
@@ -649,7 +695,9 @@ module.exports = {
     listFeed,
     listRecipesByOwner,
     listRecipesSharedWith,
+    countOwnAndSharedRecipes,
     listFamilyIds,
+    listFamilyMembers,
     listRecipesByIds,
     countRecipesByOwner,
     createRecipe,
@@ -665,10 +713,11 @@ module.exports = {
     setRecipeStar,
     getPullRequest,
     listPullRequestsByTarget,
-    countOpenPullRequests,
+    countPullRequestsByTarget,
     getOpenPullRequestFrom,
     listPullRequestsByUser,
     listPullRequestsReceived,
+    countPullRequestsReceived,
     createPullRequest,
     mergePullRequest,
     closePullRequest,

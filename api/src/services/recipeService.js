@@ -24,19 +24,26 @@ const {
     collaboratorRoleSchema,
     commitMessageSchema,
     mergeSchema,
-    ownerRecipesQuerySchema
+    ownerRecipesQuerySchema,
+    listRangeSchema,
+    homeListsSchema,
+    userListsSchema,
+    ownListsSchema,
+    myRecipeListsSchema,
+    recipeListsSchema
 } = require('../schemas/recipeSchemas');
 const { requireAccount, describeProfile, searchUsers } = require('./accountService');
 const { ipv6Groups } = require('../utils/clientNetwork');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
+const { readListPart, readScreenLists } = require('../utils/listPart');
 const jpNetworks = require('../data/jp-networks.json');
 
 const MAX_FAMILY_NODES = 2000;
-const MAX_FAMILY_NODES_IN_DETAIL = 500;
-const LIST_LIMIT = 100;
+const MAX_THREAD_COMMITS = 100;
 const MAX_RECIPES_PER_ACCOUNT = 1000;
 const MAX_COLLABORATORS = 100;
+const SUGGESTED_COLLABORATORS = 20;
 
 function isMember(ownerId, collaboratorIds, viewerId) {
     return viewerId != null && (ownerId === viewerId || (collaboratorIds ?? []).includes(viewerId));
@@ -102,6 +109,10 @@ function toRecipe(row, viewerId = null) {
         created_at: row.created_at,
         updated_at: row.updated_at
     };
+}
+
+function toRecipes(rows, viewerId) {
+    return rows.map((row) => toRecipe(row, viewerId));
 }
 
 function toCommit(row, parentIsVisible) {
@@ -184,7 +195,7 @@ async function getSavedRecipe(recipeId, viewerId) {
     }
     const [detail, [latestCommit]] = await Promise.all([
         describeRecipe(row, viewerId),
-        recipeContentDb.listCommits(recipeId, 1)
+        recipeContentDb.listCommits(recipeId, { limit: 1 })
     ]);
     return { ...detail, latest_commit: latestCommit ? toCommit(latestCommit, canViewParent(row, viewerId)) : null };
 }
@@ -192,51 +203,86 @@ async function getSavedRecipe(recipeId, viewerId) {
 const RECENT_COMMITS_COUNT = 5;
 
 // The most liked version of each other serving size, fewest servings first.
-function mostLikedPerOtherServings(nodes, current) {
+function mostLikedPerOtherServings(members, current) {
     const bestByServings = new Map();
-    nodes.forEach((node) => {
-        if (node.id === current.id || node.servings == null || node.servings === current.servings) {
+    members.forEach((member) => {
+        if (member.recipe_id === current.recipe_id || member.servings == null || member.servings === current.servings) {
             return;
         }
-        const bestSoFar = bestByServings.get(node.servings);
-        if (!bestSoFar || node.stars_count > bestSoFar.stars_count) {
-            bestByServings.set(node.servings, node);
+        const bestSoFar = bestByServings.get(member.servings);
+        if (!bestSoFar || member.stars_count > bestSoFar.stars_count) {
+            bestByServings.set(member.servings, member);
         }
     });
     return [...bestByServings.values()].sort((a, b) => a.servings - b.servings);
 }
 
+async function readRelatives(recipeId, viewerId) {
+    const { members } = await readVisibleFamily(recipeId, viewerId);
+    const current = members.find((member) => member.recipe_id === recipeId);
+    if (!current) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+    const isArrangement = (member) => member.tree_parent_id === current.public_id;
+    return {
+        arrangements: members.filter(isArrangement),
+        otherSetups: members.filter((member) => member !== current && !isArrangement(member) && !hasSameSetup(member, current)),
+        servingVariants: mostLikedPerOtherServings(members, current)
+    };
+}
+
 // Everything the recipe screen shows, so it needs a single request.
-async function getCheckedRecipeDetail(recipeId, viewerId = null) {
+async function getCheckedRecipeDetail(recipeId, viewerId = null, query = {}) {
+    const range = v.parse(recipeListsSchema, query ?? {});
     const current = await requireViewable(recipeId, viewerId);
-    const [detail, family, pullRequestRows, openPullRequestsCount, pendingProposal, commitRows] = await Promise.all([
+    let relativesRead = null;
+    const relatives = () => (relativesRead ??= readRelatives(recipeId, viewerId));
+    const relativesReader = (kind) => async ({ offset, limit }) => (
+        describeFamilyMembers((await relatives())[kind].slice(offset, offset + limit), viewerId)
+    );
+    const listReaders = {
+        arrangements: relativesReader('arrangements'),
+        other_setup_recipes: relativesReader('otherSetups'),
+        pull_requests: async (part) => withProposerStats(
+            (await recipeDb.listPullRequestsByTarget(recipeId, part)).map((row) => toPullRequest(row, viewerId))
+        )
+    };
+    if (range.list) {
+        return { ok: true, ...await readScreenLists(listReaders, range) };
+    }
+
+    const [
+        detail, lists, { arrangements, otherSetups }, servingVariants, pullRequestsCount, pendingProposal, commitRows, commitsCount
+    ] = await Promise.all([
         describeRecipe(current, viewerId),
-        buildVisibleFamily(current, viewerId, MAX_FAMILY_NODES_IN_DETAIL),
-        recipeDb.listPullRequestsByTarget(recipeId),
-        recipeDb.countOpenPullRequests(recipeId),
+        readScreenLists(listReaders, range),
+        relatives(),
+        relatives().then((read) => describeFamilyMembers(read.servingVariants, viewerId)),
+        recipeDb.countPullRequestsByTarget(recipeId),
         toPermissions(current, viewerId).admin ? recipeDb.getOpenPullRequestFrom(recipeId) : null,
-        recipeContentDb.listCommits(recipeId, LIST_LIMIT),
+        recipeContentDb.listCommits(recipeId, { limit: RECENT_COMMITS_COUNT }),
+        recipeContentDb.countCommits(recipeId),
         viewerId != null && recipeDb.recordRecipeView(viewerId, recipeId)
     ]);
-    const pullRequests = await withProposerStats(pullRequestRows.map((row) => toPullRequest(row, viewerId)));
-    const arrangements = family.nodes.filter((node) => node.tree_parent_id === detail.id);
-    const commits = commitRows.map((row) => toCommit(row, canViewParent(current, viewerId)));
+    const recentCommits = commitRows.map((row) => toCommit(row, canViewParent(current, viewerId)));
 
     return {
         ok: true,
         data: {
             ...detail,
-            latest_commit: commits[0] ?? null,
-            arrangements,
-            other_setup_recipes: family.nodes.filter((node) => (
-                node.id !== detail.id && node.tree_parent_id !== detail.id && !hasSameSetup(node, detail)
-            )),
-            serving_variants: mostLikedPerOtherServings(family.nodes, detail),
-            pull_requests: pullRequests,
-            open_pull_requests_count: openPullRequestsCount,
+            ...lists.data,
+            latest_commit: recentCommits[0] ?? null,
+            serving_variants: servingVariants,
+            open_pull_requests_count: pullRequestsCount.open,
             pending_proposal: pendingProposal && toPullRequest(pendingProposal, viewerId),
-            recent_commits: commits.slice(0, RECENT_COMMITS_COUNT),
-            commits_count: commits.length
+            recent_commits: recentCommits,
+            commits_count: commitsCount
+        },
+        has_more: lists.has_more,
+        totals: {
+            arrangements: arrangements.length,
+            other_setup_recipes: otherSetups.length,
+            pull_requests: pullRequestsCount.all
         }
     };
 }
@@ -400,21 +446,22 @@ async function deleteCheckedRecipe(userId, recipeId) {
 
 // Recipes matching the keyword and setup, and users matching the keyword, in one request.
 async function searchRecipes(query, viewerId = null) {
-    const { q, tools, servings, limit } = v.parse(searchQuerySchema, query ?? {});
-    const [recipeRows, userSearch] = await Promise.all([
-        recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, limit),
-        q ? searchUsers({ q }) : { data: [] }
+    const { q, tools, servings, offset, limit } = v.parse(searchQuerySchema, query ?? {});
+    const [found, userSearch] = await Promise.all([
+        readListPart((part) => recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, part), { offset, limit }),
+        q && offset === 0 ? searchUsers({ q }) : { data: [] }
     ]);
-    const toolsById = await recipeContentDb.listToolsByRecipeIds(tools.length > 0 ? recipeRows.map((row) => row.recipe_id) : []);
+    const toolsById = await recipeContentDb.listToolsByRecipeIds(tools.length > 0 ? found.data.map((row) => row.recipe_id) : []);
     return {
         ok: true,
         data: {
-            recipes: recipeRows.map((row) => ({
+            recipes: found.data.map((row) => ({
                 ...toRecipe(row, viewerId),
                 missing_tools: tools.filter((tool) => !toolsById.get(row.recipe_id).tools.includes(tool))
             })),
             users: userSearch.data
-        }
+        },
+        has_more: { recipes: found.has_more }
     };
 }
 
@@ -507,85 +554,97 @@ async function pickArrangeSuggestions(viewerId, ip) {
 }
 
 // Everything the home screen shows, so it needs a single request. Signed-out viewers get no feed.
-async function getHomeSections(viewerId = null, ip = null) {
-    const [arrangeSuggestions, feedRows, activeRows, popularRows] = await Promise.all([
-        pickArrangeSuggestions(viewerId, ip),
-        viewerId != null ? recipeDb.listFeed(viewerId, LIST_LIMIT) : [],
-        recipeDb.listActiveRecipes(ACTIVE_DAYS, LIST_LIMIT),
-        recipeDb.listPopularRecipes(LIST_LIMIT)
+async function getHomeSections(viewerId = null, ip = null, query = {}) {
+    const range = v.parse(homeListsSchema, query ?? {});
+    const [lists, arrangeSuggestions] = await Promise.all([
+        readScreenLists({
+            feed_events: async (part) => (viewerId != null ? await recipeDb.listFeed(viewerId, part) : []).map((row) => toEvent(row, viewerId)),
+            active_recipes: async (part) => toRecipes(await recipeDb.listActiveRecipes(ACTIVE_DAYS, part), viewerId),
+            popular_recipes: async (part) => toRecipes(await recipeDb.listPopularRecipes(part), viewerId)
+        }, range),
+        range.list ? null : pickArrangeSuggestions(viewerId, ip)
     ]);
     return {
         ok: true,
-        data: {
-            arrange_suggestions: arrangeSuggestions,
-            feed_events: feedRows.map((row) => toEvent(row, viewerId)),
-            active_recipes: activeRows.map((row) => toRecipe(row, viewerId)),
-            popular_recipes: popularRows.map((row) => toRecipe(row, viewerId))
-        }
+        data: { ...lists.data, ...(arrangeSuggestions && { arrange_suggestions: arrangeSuggestions }) },
+        has_more: lists.has_more
     };
 }
 
 async function listRecipesOfUser(username, viewerId = null, query = {}) {
-    const { sort } = v.parse(ownerRecipesQuerySchema, query ?? {});
+    const { sort, ...range } = v.parse(ownerRecipesQuerySchema, query ?? {});
     const account = await requireAccount(username);
-    const recipes = (await recipeDb.listRecipesByOwner(account.user_id, viewerId)).map((row) => toRecipe(row, viewerId));
-    if (sort === 'stars') {
-        recipes.sort((a, b) => b.stars_count - a.stars_count);
-    }
-    return { ok: true, data: recipes };
+    const readRecipes = async (part) => (
+        toRecipes(await recipeDb.listRecipesByOwner(account.user_id, viewerId, { sort, ...part }), viewerId)
+    );
+    return { ok: true, ...await readListPart(readRecipes, range) };
 }
 
 // The owner's recipes the viewer can see, split the way profile screens show them.
-async function listRecipesByKind(ownerId, viewerId) {
-    const recipes = (await recipeDb.listRecipesByOwner(ownerId, viewerId)).map((row) => toRecipe(row, viewerId));
-    return {
-        original_recipes: recipes.filter((recipe) => !recipe.is_fork),
-        arrangements: recipes.filter((recipe) => recipe.is_fork)
-    };
+function profileRecipeReaders(ownerId, viewerId) {
+    const readerOf = (kind) => async (part) => (
+        toRecipes(await recipeDb.listRecipesByOwner(ownerId, viewerId, { kind, ...part }), viewerId)
+    );
+    return { original_recipes: readerOf('original'), arrangements: readerOf('arrangement') };
 }
 
-async function getUserPage(username, viewerId = null) {
+async function getUserPage(username, viewerId = null, query = {}) {
+    const range = v.parse(userListsSchema, query ?? {});
     const account = await requireAccount(username);
-    const [profile, recipes] = await Promise.all([
-        describeProfile(account, viewerId),
-        listRecipesByKind(account.user_id, viewerId)
+    const [profile, lists] = await Promise.all([
+        range.list ? null : describeProfile(account, viewerId),
+        readScreenLists(profileRecipeReaders(account.user_id, viewerId), range)
     ]);
-    return { ok: true, data: { ...profile, ...recipes } };
+    return { ok: true, data: { ...profile, ...lists.data }, has_more: lists.has_more };
 }
 
-async function getOwnPage(account) {
+async function getOwnPage(account, query = {}) {
+    const range = v.parse(ownListsSchema, query ?? {});
     const userId = account.user_id;
-    const [profile, recipes, receivedRows, sentRows] = await Promise.all([
+    const lists = readScreenLists({
+        ...profileRecipeReaders(userId, userId),
+        received_pull_requests: async (part) => withProposerStats(
+            (await recipeDb.listPullRequestsReceived(userId, part)).map((row) => toPullRequest(row, userId))
+        ),
+        sent_pull_requests: async (part) => (await recipeDb.listPullRequestsByUser(userId, part)).map((row) => toPullRequest(row, userId))
+    }, range);
+    if (range.list) {
+        return { ok: true, ...await lists };
+    }
+    const [profile, { data, has_more }, receivedCount] = await Promise.all([
         describeProfile(account, userId),
-        listRecipesByKind(userId, userId),
-        recipeDb.listPullRequestsReceived(userId),
-        recipeDb.listPullRequestsByUser(userId)
+        lists,
+        recipeDb.countPullRequestsReceived(userId)
     ]);
     return {
         ok: true,
-        data: {
-            ...profile,
-            ...recipes,
-            received_pull_requests: await withProposerStats(receivedRows.map((row) => toPullRequest(row, userId))),
-            sent_pull_requests: sentRows.map((row) => toPullRequest(row, userId))
+        data: { ...profile, ...data },
+        has_more,
+        totals: {
+            received_pull_requests: receivedCount,
+            sent_pull_requests: profile.proposals_open + profile.proposals_merged + profile.proposals_closed
         }
     };
 }
 
 // Your recipes grouped the way the post tab shows them: public, private, and others' recipes you co-edit.
-async function listMyRecipes(userId) {
-    const [ownRows, sharedRows] = await Promise.all([
-        recipeDb.listRecipesByOwner(userId, userId),
-        recipeDb.listRecipesSharedWith(userId)
+async function listMyRecipes(userId, query = {}) {
+    const range = v.parse(myRecipeListsSchema, query ?? {});
+    const ownReader = (kind) => async (part) => (
+        toRecipes(await recipeDb.listRecipesByOwner(userId, userId, { kind, ...part }), userId)
+    );
+    const [lists, counts] = await Promise.all([
+        readScreenLists({
+            public_recipes: ownReader('public'),
+            private_recipes: ownReader('private'),
+            shared_recipes: async (part) => toRecipes(await recipeDb.listRecipesSharedWith(userId, part), userId)
+        }, range),
+        range.list ? null : recipeDb.countOwnAndSharedRecipes(userId)
     ]);
-    const ownRecipes = ownRows.map((row) => toRecipe(row, userId));
     return {
         ok: true,
-        data: {
-            public_recipes: ownRecipes.filter((recipe) => recipe.visibility === 'public'),
-            private_recipes: ownRecipes.filter((recipe) => recipe.visibility === 'private'),
-            shared_recipes: sharedRows.map((row) => toRecipe(row, userId))
-        }
+        ...lists,
+        ...(counts && { totals: { public_recipes: counts.public, private_recipes: counts.private, shared_recipes: counts.shared } })
     };
 }
 
@@ -603,7 +662,9 @@ async function listCheckedCollaborators(recipeId, viewerId = null) {
     const recipe = await requireMember(recipeId, viewerId, 'メンバーを閲覧');
     const [rows, followedUsers] = await Promise.all([
         recipeDb.listCollaborators(recipeId),
-        toPermissions(recipe, viewerId).admin ? accountDb.listFollowing(viewerId) : []
+        toPermissions(recipe, viewerId).admin
+            ? accountDb.listFollowing(viewerId, { offset: 0, limit: MAX_COLLABORATORS + SUGGESTED_COLLABORATORS })
+            : []
     ]);
     return { ok: true, data: { owner: toPerson(recipe), collaborators: rows.map(toCollaborator), followed_users: followedUsers } };
 }
@@ -655,10 +716,13 @@ async function removeCheckedCollaborator(userId, recipeId, collaboratorId) {
     return { ok: true, data: { user_id: collaboratorId } };
 }
 
-async function getCheckedRecipeCommits(recipeId, viewerId = null) {
+async function getCheckedRecipeCommits(recipeId, viewerId = null, query = {}) {
+    const range = v.parse(listRangeSchema, query ?? {});
     const current = await requireViewable(recipeId, viewerId);
-    const rows = await recipeContentDb.listCommits(recipeId, LIST_LIMIT);
-    return { ok: true, data: rows.map((row) => toCommit(row, canViewParent(current, viewerId))) };
+    const readCommits = async (part) => (
+        (await recipeContentDb.listCommits(recipeId, part)).map((row) => toCommit(row, canViewParent(current, viewerId)))
+    );
+    return { ok: true, ...await readListPart(readCommits, range) };
 }
 
 async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
@@ -682,22 +746,21 @@ async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
 }
 
 // Family members the viewer can see, each linked to its nearest visible ancestor.
-async function buildVisibleFamily(current, viewerId, maxNodes) {
-    const { recipeIds, truncated } = await recipeDb.listFamilyIds(current.recipe_id, maxNodes);
+async function readVisibleFamily(recipeId, viewerId) {
+    const { recipeIds, truncated } = await recipeDb.listFamilyIds(recipeId, MAX_FAMILY_NODES);
     const [rows, toolsById] = await Promise.all([
-        recipeDb.listRecipesByIds(recipeIds),
+        recipeDb.listFamilyMembers(recipeIds, viewerId),
         recipeContentDb.listToolsByRecipeIds(recipeIds)
     ]);
     const rowsById = new Map(rows.map((row) => [row.recipe_id, row]));
 
-    const isVisible = (row) => toPermissions(row, viewerId).pull;
     const nearestVisibleAncestorId = (row) => {
         const visited = new Set();
         let parentId = row.parent_recipe_id;
         while (parentId != null && rowsById.has(parentId) && !visited.has(parentId)) {
             visited.add(parentId);
             const parent = rowsById.get(parentId);
-            if (isVisible(parent)) {
+            if (parent.is_visible) {
                 return parentId;
             }
             parentId = parent.parent_recipe_id;
@@ -705,25 +768,34 @@ async function buildVisibleFamily(current, viewerId, maxNodes) {
         return null;
     };
 
-    const nodes = [...rowsById.values()].filter(isVisible).map((row) => {
+    const members = rows.filter((row) => row.is_visible).map((row) => {
         const parentRow = rowsById.get(row.parent_recipe_id);
-        const parent = parentRow && isVisible(parentRow) ? parentRow : null;
+        const parent = parentRow?.is_visible ? parentRow : null;
         const setup = toolsById.get(row.recipe_id);
         return {
-            ...toRecipe(row, viewerId),
+            ...row,
             ...setup,
             variant: toVariant(row, setup, parent, toolsById.get(parent?.recipe_id)),
             tree_parent_id: rowsById.get(nearestVisibleAncestorId(row))?.public_id ?? null
         };
     });
 
-    return { nodes, truncated };
+    return { members, truncated };
+}
+
+async function describeFamilyMembers(members, viewerId) {
+    const membersById = new Map(members.map((member) => [member.recipe_id, member]));
+    const rows = await recipeDb.listRecipesByIds([...membersById.keys()]);
+    return rows.map((row) => {
+        const { tools, variant, tree_parent_id } = membersById.get(row.recipe_id);
+        return { ...toRecipe(row, viewerId), tools, variant, tree_parent_id };
+    });
 }
 
 async function getCheckedRecipeFamily(recipeId, viewerId = null) {
     const current = await requireViewable(recipeId, viewerId);
-    const { nodes, truncated } = await buildVisibleFamily(current, viewerId, MAX_FAMILY_NODES);
-    return { ok: true, data: { current_id: current.public_id, nodes, truncated } };
+    const { members, truncated } = await readVisibleFamily(recipeId, viewerId);
+    return { ok: true, data: { current_id: current.public_id, nodes: await describeFamilyMembers(members, viewerId), truncated } };
 }
 
 async function setCheckedRecipeStar(userId, recipeId, starred) {
@@ -783,7 +855,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
         throw httpError(403, '元のレシピが非公開か削除されているため提案できません');
     }
 
-    const [latestCommit] = await recipeContentDb.listCommits(recipeId, 1);
+    const [latestCommit] = await recipeContentDb.listCommits(recipeId, { limit: 1 });
     if (!source.base_commit || !recipeContentDb.hasChanges(await readProposedChanges(source, parent, latestCommit?.commit_hash))) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
@@ -812,7 +884,7 @@ async function getCheckedPullRequest(prId, viewerId = null) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
-    const commitRows = await recipeContentDb.listCommits(source.recipe_id, LIST_LIMIT);
+    const commitRows = await recipeContentDb.listCommits(source.recipe_id, { limit: MAX_THREAD_COMMITS });
     const head = isOpen ? commitRows[0]?.commit_hash ?? null : null;
     const [targetContent, changes, commentRows, [proposal]] = await Promise.all([
         toPermissions(target, viewerId).pull ? recipeContentDb.readContent(pool, target.recipe_id) : null,

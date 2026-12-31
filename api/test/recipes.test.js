@@ -47,6 +47,7 @@ mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
 mockModule('db/setupTagDb.js', { registerSetupTags: async () => {} });
 mockModule('db/recipeContentDb.js', {
     listCommits: async () => [commitRow],
+    countCommits: async () => 1,
     readContent: async () => content,
     listExternalImages: async () => ({ thumbnail: null, steps: [] }),
     listToolsByRecipeIds: async (ids) => new Map(ids.map((id) => [id, { tools: [] }]))
@@ -57,11 +58,12 @@ mockModule('db/recipeDb.js', {
     isRecipeStarred: async () => false,
     recordRecipeView: async () => {},
     listPullRequestsByTarget: async () => [],
-    countOpenPullRequests: async () => 0,
+    countPullRequestsByTarget: async () => ({ all: 0, open: 0 }),
     getOpenPullRequestFrom: async (id) => pullRequestRow({ source_recipe_id: id }),
     listCollaborators: async () => [{ user_id: 20, username: 'sato', avatar_url: null, role: 'editor', created_at: '2026-01-01' }],
     listFamilyIds: async (id) => ({ recipeIds: [id], truncated: false }),
-    listRecipesByIds: async () => [recipeRow()],
+    listFamilyMembers: async () => [{ recipe_id: 1, public_id: RECIPE_ID, parent_recipe_id: null, servings: 2, stars_count: 0, is_visible: 1 }],
+    listRecipesByIds: async (ids) => ids.map(() => recipeRow()),
     updateRecipe: async (recipeId, userId, changes, message) => {
         state.updates.push({ changes, message });
         return { commit: 'h' };

@@ -274,28 +274,26 @@ async function deleteKitchen(userId, kitchenId) {
     return result.affectedRows > 0;
 }
 
-const MAX_LISTED_CONNECTIONS = 1000;
-
-async function listFollowing(userId) {
+async function listFollowing(userId, { offset, limit }) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
          WHERE f.follower_id = ? AND a.is_active
-         ORDER BY f.created_at DESC
-         LIMIT ?`,
-        [userId, MAX_LISTED_CONNECTIONS]
+         ORDER BY f.created_at DESC, a.user_id DESC
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows.map(withoutExternalAvatar);
 }
 
-async function listFollowers(userId) {
+async function listFollowers(userId, { offset, limit }) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.follower_id
          WHERE f.followee_id = ? AND a.is_active
-         ORDER BY f.created_at DESC
-         LIMIT ?`,
-        [userId, MAX_LISTED_CONNECTIONS]
+         ORDER BY f.created_at DESC, a.user_id DESC
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows.map(withoutExternalAvatar);
 }

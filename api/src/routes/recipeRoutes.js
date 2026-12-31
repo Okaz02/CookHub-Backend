@@ -46,17 +46,17 @@ function respond(status, handler) {
 }
 
 router.put('/', requireAuth, recipeWriteLimit, respond(200, (req, userId) => service.saveRecipe(userId, req.body)));
-router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId, req.ip)));
+router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId, req.ip, req.query)));
 router.get('/search', optionalAuth, recipeSearchLimit, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
 router.get('/setup-tags', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listSetupTags(req.query)));
 router.get('/ingredients', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.recognizeIngredient(req.query)));
-router.get('/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listMyRecipes(userId)));
+router.get('/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listMyRecipes(userId, req.query)));
 
-router.get('/:id', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));
+router.get('/:id', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId, req.query)));
 router.get('/:id/edit', requireAuth, recipeListLimit, byId, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
 router.delete('/:id', requireAuth, recipeWriteLimit, byId, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
 
-router.get('/:id/commits', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId)));
+router.get('/:id/commits', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId, req.query)));
 router.get('/:id/commits/:commitId', optionalAuth, recipeReadLimit, byCommit, respond(200, (req, userId) => (
     service.getCheckedRecipeCommit(req.params.id, req.params.commitId, userId)
 )));

@@ -41,8 +41,9 @@ const {
     profileUpdateSchema,
     kitchenSchema
 } = require('../schemas/accountSchemas');
-const { userSearchSchema } = require('../schemas/recipeSchemas');
+const { userSearchSchema, listRangeSchema } = require('../schemas/recipeSchemas');
 const { httpError, isDuplicateEntry } = require('../utils/httpError');
+const { readListPart } = require('../utils/listPart');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 10;
@@ -218,10 +219,11 @@ async function updateProfile(userId, payload) {
     return { ok: true, data: await updateProfileFields(userId, v.parse(profileUpdateSchema, payload ?? {})) };
 }
 
-async function listConnections(username, direction) {
+async function listConnections(username, direction, query) {
+    const range = v.parse(listRangeSchema, query ?? {});
     const account = await requireAccount(username);
-    const rows = direction === 'followers' ? await listFollowers(account.user_id) : await listFollowing(account.user_id);
-    return { ok: true, data: rows };
+    const listAccounts = direction === 'followers' ? listFollowers : listFollowing;
+    return { ok: true, ...await readListPart((part) => listAccounts(account.user_id, part), range) };
 }
 
 async function followAccount(userId, username, following) {

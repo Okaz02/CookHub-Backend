@@ -268,12 +268,17 @@ async function recordCommit(connection, recipeId, commitHash, authorId) {
     );
 }
 
-async function listCommits(recipeId, limit = 100) {
+async function listCommits(recipeId, { offset = 0, limit }) {
     const [rows] = await pool.query(
-        `${COMMIT_SELECT} WHERE c.recipe_id = ? ORDER BY l.commit_order DESC LIMIT ?`,
-        [recipeId, limit]
+        `${COMMIT_SELECT} WHERE c.recipe_id = ? ORDER BY l.commit_order DESC, l.commit_hash LIMIT ? OFFSET ?`,
+        [recipeId, limit, offset]
     );
     return rows;
+}
+
+async function countCommits(recipeId) {
+    const [rows] = await pool.query('SELECT COUNT(*) AS commit_count FROM recipe_commits WHERE recipe_id = ?', [recipeId]);
+    return Number(rows[0].commit_count);
 }
 
 async function getCommit(recipeId, commitHash) {
@@ -469,7 +474,7 @@ async function mergeForkOnce({
     try {
         await lockRecipes(connection, [forkRecipeId, parentRecipeId]);
         const [[forkHead], [forkRows]] = await Promise.all([
-            listCommits(forkRecipeId, 1),
+            listCommits(forkRecipeId, { limit: 1 }),
             pool.query('SELECT base_commit FROM recipes WHERE recipe_id = ?', [forkRecipeId])
         ]);
         if (!forkRows[0] || forkHead?.commit_hash !== expectedHead) {
@@ -551,6 +556,7 @@ module.exports = {
     deleteContent,
     recordCommit,
     listCommits,
+    countCommits,
     getCommit,
     readForkChanges,
     hasChanges,

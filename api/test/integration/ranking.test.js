@@ -54,6 +54,7 @@ test('ランキングと検索', { skip }, async (t) => {
         }
         assert.equal((await titles(search({ q: '多い人' }))).length, 5);
         assert.equal((await titles('/users/many/recipes')).length, 5);
+        assert.deepEqual((await titles('/users/many/recipes?sort=stars')).slice(0, 3).toSorted(), ['多い人0', '多い人2', '多い人4']);
     });
 
     await t.test('検索の条件', async () => {
@@ -96,7 +97,7 @@ test('ランキングと検索', { skip }, async (t) => {
             [() => homeTitles('popular_recipes'), 2], [() => homeTitles('active_recipes'), 2], [() => titles(search({ q: '一覧' })), 1]
         ]) {
             selects.length = 0;
-            assert.ok((await read()).length >= 50);
+            assert.equal((await read()).length, 30);
             const withColumns = selects.filter((sql) => sql.includes('AS last_change'));
             assert.equal(withColumns.length, listCount);
             assert.ok(withColumns.every((sql) => /WHERE r\.recipe_id IN \(\?\)\s*$/.test(sql)));

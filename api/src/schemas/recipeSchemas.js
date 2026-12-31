@@ -145,10 +145,31 @@ const csv = () => v.optional(
     ''
 );
 
-const queryNumber = (max, fallback) => {
-    const schema = v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(1), v.maxValue(max)));
+const queryNumber = (max, fallback, min = 1) => {
+    const schema = v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(min), v.maxValue(max)));
     return fallback === undefined ? v.optional(schema) : v.optional(schema, fallback);
 };
+
+const LIST_PART_SIZE = 30;
+const MAX_SEARCH_LIMIT = 100;
+// A screen that comes back into view asks for every row it already shows, so its place in the list is kept.
+const MAX_LIST_LIMIT = 1000;
+const MAX_LIST_OFFSET = 1_000_000;
+
+const listRangeEntries = (maxLimit = MAX_LIST_LIMIT) => ({
+    offset: queryNumber(MAX_LIST_OFFSET, 0, 0),
+    limit: queryNumber(maxLimit, LIST_PART_SIZE)
+});
+
+const listRangeSchema = v.object(listRangeEntries());
+
+const screenListsSchema = (listNames) => v.object({ ...listRangeEntries(), list: v.optional(v.picklist(listNames)) });
+
+const homeListsSchema = screenListsSchema(['feed_events', 'active_recipes', 'popular_recipes']);
+const userListsSchema = screenListsSchema(['original_recipes', 'arrangements']);
+const ownListsSchema = screenListsSchema(['original_recipes', 'arrangements', 'received_pull_requests', 'sent_pull_requests']);
+const myRecipeListsSchema = screenListsSchema(['public_recipes', 'private_recipes', 'shared_recipes']);
+const recipeListsSchema = screenListsSchema(['arrangements', 'other_setup_recipes', 'pull_requests']);
 
 const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
 
@@ -166,7 +187,7 @@ const searchQuerySchema = v.pipe(
             () => []
         ),
         servings: queryNumber(99),
-        limit: queryNumber(100, 50)
+        ...listRangeEntries(MAX_SEARCH_LIMIT)
     }),
     v.transform(({ tool, ...query }) => ({ ...query, tools: [...new Set([...query.tools, ...tool])] })),
     v.check(
@@ -189,6 +210,7 @@ const userSearchSchema = v.object({
 
 // sort=stars lists the most liked first; otherwise the most recently updated first.
 const ownerRecipesQuerySchema = v.object({
+    ...listRangeEntries(),
     sort: v.optional(v.picklist(['updated', 'stars']), 'updated')
 });
 
@@ -251,6 +273,12 @@ module.exports = {
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
+    listRangeSchema,
+    homeListsSchema,
+    userListsSchema,
+    ownListsSchema,
+    myRecipeListsSchema,
+    recipeListsSchema,
     searchQuerySchema,
     suggestionQuerySchema,
     ingredientQuerySchema,

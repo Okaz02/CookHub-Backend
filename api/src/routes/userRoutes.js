@@ -28,7 +28,7 @@ router.get('/', optionalAuth, userSearchLimit, async (req, res) => {
 });
 
 router.get('/me', requireAuth, userReadLimit, async (req, res) => {
-    res.status(200).json(await getOwnPage(req.account));
+    res.status(200).json(await getOwnPage(req.account, req.query));
 });
 
 router.patch('/me', requireAuth, async (req, res) => {
@@ -52,7 +52,7 @@ router.delete('/me/kitchens/:kitchenId', validateParams(kitchenParamsSchema), re
 });
 
 router.get('/:username', optionalAuth, userReadLimit, async (req, res) => {
-    res.status(200).json(await getUserPage(req.params.username, req.account?.user_id ?? null));
+    res.status(200).json(await getUserPage(req.params.username, req.account?.user_id ?? null, req.query));
 });
 
 router.get('/:username/recipes', optionalAuth, userReadLimit, async (req, res) => {
@@ -60,11 +60,11 @@ router.get('/:username/recipes', optionalAuth, userReadLimit, async (req, res) =
 });
 
 router.get('/:username/followers', optionalAuth, userReadLimit, async (req, res) => {
-    res.status(200).json(await listConnections(req.params.username, 'followers'));
+    res.status(200).json(await listConnections(req.params.username, 'followers', req.query));
 });
 
 router.get('/:username/following', optionalAuth, userReadLimit, async (req, res) => {
-    res.status(200).json(await listConnections(req.params.username, 'following'));
+    res.status(200).json(await listConnections(req.params.username, 'following', req.query));
 });
 
 router.post('/:username/follow', requireAuth, async (req, res) => {
