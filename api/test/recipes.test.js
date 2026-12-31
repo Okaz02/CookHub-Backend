@@ -55,6 +55,7 @@ mockModule('db/recipeDb.js', {
     getRecipeIdByPublicId: async (id) => (id === RECIPE_ID ? 1 : null),
     getRecipeRow: async () => recipeRow(),
     isRecipeStarred: async () => false,
+    recordRecipeView: async () => {},
     listPullRequestsByTarget: async () => [],
     countOpenPullRequests: async () => 0,
     getOpenPullRequestFrom: async (id) => pullRequestRow({ source_recipe_id: id }),

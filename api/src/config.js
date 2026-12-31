@@ -32,11 +32,28 @@ function storage(env) {
     };
 }
 
+function mail(env) {
+    if (!env.SMTP_HOST || !env.MAIL_FROM) {
+        return null;
+    }
+    const port = positiveInteger(env.SMTP_PORT, 587);
+    return {
+        from: env.MAIL_FROM,
+        smtp: {
+            host: env.SMTP_HOST,
+            port,
+            secure: port === 465,
+            auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined
+        }
+    };
+}
+
 const tokenTtlDays = positiveInteger(process.env.TOKEN_TTL_DAYS, 30);
 
 const config = {
     tokenTtlDays,
     storage: storage(process.env),
+    mail: mail(process.env),
     uploadMaxBytes: positiveInteger(process.env.UPLOAD_MAX_BYTES, 5 * 1024 * 1024),
     uploadAccountBytes: positiveInteger(process.env.UPLOAD_ACCOUNT_BYTES, 2 * 1024 * 1024 * 1024),
     tokenTtlMs: tokenTtlDays * 24 * 60 * 60 * 1000,

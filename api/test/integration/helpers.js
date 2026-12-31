@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { Connection } = require('mysql2');
 const mysql = require('mysql2/promise');
-const { loadModule, startApp } = require('../helpers');
+const { loadModule, mockModule, startApp } = require('../helpers');
 
 const skip = process.env.DOLT_INTEGRATION !== '1' && 'set DOLT_INTEGRATION=1 to run';
 const SQL_DIR = path.join(__dirname, '..', '..', 'src', 'db', 'sql');
@@ -42,16 +42,30 @@ async function countQueries(work) {
 
 async function startIntegrationApp() {
     const admin = await createDatabase();
+    const sentMails = [];
+    mockModule('clients/mailer.js', { sendMail: async (mail) => { sentMails.push(mail); } });
     const app = await startApp();
     let accounts = 0;
 
     async function register(name) {
         accounts += 1;
         const username = name ?? `user${accounts}`;
-        const { body } = await app.call('POST', '/accounts/register', {
-            body: { username, email: `user${accounts}@example.com`, password: 'password1' }
-        });
+        const { body } = await registerAndVerify({ username, email: `user${accounts}@example.com`, password: 'password1' });
         return { ...body, username };
+    }
+
+    function codeSentTo(email) {
+        return sentMails.findLast((mail) => mail.to === email)?.text.match(/確認コード: (\d{6})/)[1];
+    }
+
+    async function registerAndVerify(account) {
+        const requested = await app.call('POST', '/accounts/register', { body: account });
+        if (requested.status !== 202) {
+            return requested;
+        }
+        return app.call('POST', '/accounts/register/verify', {
+            body: { registration_id: requested.body.registration_id, code: codeSentTo(account.email) }
+        });
     }
 
     async function save(user, recipe) {
@@ -87,7 +101,7 @@ async function startIntegrationApp() {
         await admin.end();
     }
 
-    return { ...app, admin, register, save, fork, propose, close };
+    return { ...app, admin, sentMails, codeSentTo, register, registerAndVerify, save, fork, propose, close };
 }
 
 module.exports = { skip, countQueries, startIntegrationApp };

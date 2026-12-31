@@ -185,6 +185,54 @@ async function listActiveRecipes(days, limit) {
     );
 }
 
+async function recordRecipeView(userId, recipeId) {
+    await pool.query(
+        'INSERT INTO recipe_views (user_id, recipe_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE last_viewed_at = CURRENT_TIMESTAMP',
+        [userId, recipeId]
+    );
+}
+
+async function pickRecipesSeenLongAgo(userId, days, limit) {
+    const [rows] = await pool.query(
+        `SELECT r.recipe_id, v.last_viewed_at
+         FROM recipe_views v
+         JOIN recipes r ON r.recipe_id = v.recipe_id
+         JOIN accounts a ON a.user_id = r.owner_id
+         WHERE v.user_id = ? AND v.last_viewed_at < NOW() - INTERVAL ? DAY AND ${VISIBLE_TO}
+         ORDER BY RAND()
+         LIMIT ?`,
+        [userId, days, ...visibleParams(userId), limit]
+    );
+    return rows;
+}
+
+async function pickLocalRecipes({ prefecture = null, exceptRecipeIds }, limit) {
+    const [rows] = await pool.query(
+        `SELECT recipe_id, prefecture
+         FROM local_recipes
+         WHERE (? IS NULL OR prefecture = ?) AND recipe_id NOT IN (?)
+         ORDER BY RAND()
+         LIMIT ?`,
+        [prefecture, prefecture, [0, ...exceptRecipeIds], limit]
+    );
+    return rows;
+}
+
+async function listLatestArrangements(ownerId, parentRecipeIds) {
+    if (parentRecipeIds.length === 0) {
+        return new Map();
+    }
+    const [rows] = await pool.query(
+        `SELECT r.parent_recipe_id, r.public_id, rc.title
+         FROM recipes r
+         JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
+         WHERE r.owner_id = ? AND r.parent_recipe_id IN (?)
+         ORDER BY r.recipe_id`,
+        [ownerId, parentRecipeIds]
+    );
+    return new Map(rows.map((row) => [row.parent_recipe_id, { id: row.public_id, title: row.title }]));
+}
+
 async function listFeed(userId, limit) {
     const [rows] = await pool.query(
         `SELECT e.id, r.public_id, e.kind, e.message, e.feed_note, e.commit_hash, e.created_at,
@@ -356,7 +404,7 @@ async function deleteRecipe(recipeId, actorId, message) {
         await content.deleteContent(connection, recipeId);
         const proposals = `SELECT id FROM recipe_pull_requests WHERE target_recipe_id = ? OR source_recipe_id = ?`;
         await connection.query(`DELETE FROM recipe_pull_request_comments WHERE pull_request_id IN (${proposals})`, [recipeId, recipeId]);
-        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_collaborators', 'recipe_events', 'recipe_commits']) {
+        for (const table of ['recipe_issues', 'recipe_stars', 'recipe_views', 'local_recipes', 'recipe_collaborators', 'recipe_events', 'recipe_commits']) {
             await connection.query(`DELETE FROM ${table} WHERE recipe_id = ?`, [recipeId]);
         }
         await connection.query(
@@ -594,6 +642,10 @@ module.exports = {
     listPopularRecipes,
     listActiveRecipes,
     searchRecipes,
+    recordRecipeView,
+    pickRecipesSeenLongAgo,
+    pickLocalRecipes,
+    listLatestArrangements,
     listFeed,
     listRecipesByOwner,
     listRecipesSharedWith,

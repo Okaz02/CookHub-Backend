@@ -27,6 +27,14 @@ async function createAccount(username, email, passwordHash) {
     return getAccountById(userId);
 }
 
+async function isUsernameOrEmailTaken(username, email) {
+    const [rows] = await pool.execute(
+        'SELECT 1 FROM accounts WHERE username = ? OR comparable_username = ? OR email = ? LIMIT 1',
+        [username, comparableUsername(username), email]
+    );
+    return rows.length > 0;
+}
+
 async function getAccountById(userId) {
     const [rows] = await pool.execute(
         `SELECT ${ACCOUNT_COLUMNS} FROM accounts a WHERE a.user_id = ?`,
@@ -52,6 +60,24 @@ async function getAccountCredentialsByUsername(username) {
         [username]
     );
     return rows[0] ? withoutExternalAvatar(rows[0]) : null;
+}
+
+async function getLoginAccountByEmail(email) {
+    const [rows] = await pool.execute(
+        `SELECT a.user_id, a.username, a.email
+         FROM accounts a
+         JOIN account_credentials c ON c.user_id = a.user_id
+         WHERE LOWER(a.email) = LOWER(?) AND a.is_active
+         ORDER BY a.email = ? DESC, a.user_id
+         LIMIT 1`,
+        [email, email]
+    );
+    return rows[0] ?? null;
+}
+
+async function replacePassword(connection, userId, passwordHash) {
+    await connection.execute('UPDATE account_credentials SET password_hash = ? WHERE user_id = ?', [passwordHash, userId]);
+    await connection.execute('DELETE FROM auth_tokens WHERE user_id = ?', [userId]);
 }
 
 async function insertAccessToken(userId, name, tokenHash, ttlDays) {
@@ -232,6 +258,9 @@ async function listFollowers(userId) {
 
 module.exports = {
     createAccount,
+    isUsernameOrEmailTaken,
+    getLoginAccountByEmail,
+    replacePassword,
     getAccountById,
     updateProfileFields,
     listAccountStats,

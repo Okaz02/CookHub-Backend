@@ -12,7 +12,7 @@ test('似た名前', { skip }, async (t) => {
     let emails = 0;
     const register = (username) => {
         emails += 1;
-        return app.call('POST', '/accounts/register', { body: { username, email: `name${emails}@example.com`, password: 'password1' } });
+        return app.registerAndVerify({ username, email: `name${emails}@example.com`, password: 'password1' });
     };
     const login = async (username) => (await app.call('POST', '/accounts/login', { body: { username, password: 'password1' } })).status;
     const names = async () => (await app.admin.query('SELECT username, comparable_username FROM accounts ORDER BY user_id'))[0];

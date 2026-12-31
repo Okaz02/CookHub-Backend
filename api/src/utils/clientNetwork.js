@@ -15,4 +15,4 @@ function clientNetwork(ip) {
     return net.isIPv6(address) ? `${ipv6Groups(address).slice(0, 4).join(':')}::/64` : address;
 }
 
-module.exports = { clientNetwork };
+module.exports = { clientNetwork, ipv6Groups };
