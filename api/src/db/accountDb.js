@@ -2,7 +2,7 @@ const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { comparableUsername } = require('../utils/comparableUsername');
-const { escapeLike } = require('../utils/escapeLike');
+const { containsPattern } = require('../utils/containsPattern');
 
 const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
@@ -216,14 +216,13 @@ async function setFollow(followerId, followeeId, following) {
 }
 
 async function searchAccounts(query, limit) {
-    const pattern = `%${escapeLike(query)}%`;
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url
          FROM accounts a
-         WHERE a.is_active AND a.username LIKE ?
-         ORDER BY a.username = ? DESC, a.username
+         WHERE a.is_active AND LOWER(a.username) LIKE ?
+         ORDER BY LOWER(a.username) = LOWER(?) DESC, a.username
          LIMIT ?`,
-        [pattern, query, limit]
+        [containsPattern(query), query, limit]
     );
     return rows.map(withoutExternalAvatar);
 }

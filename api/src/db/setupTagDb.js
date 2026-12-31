@@ -1,5 +1,5 @@
 const { pool } = require('./pool');
-const { escapeLike } = require('../utils/escapeLike');
+const { containsPattern } = require('../utils/containsPattern');
 
 const DEFAULT_TOOLS = [
     'IH', 'ガス', '電子レンジ', 'オーブン', '火を使わない', 'フライパン', '鍋', '炊飯器', 'トースター', 'ミキサー', '蒸し器', '圧力鍋', 'ホットプレート'
@@ -21,12 +21,12 @@ async function listSetupTags(q, limit) {
          LEFT JOIN recipe_tools t ON t.kind = s.kind AND t.name = s.name
          LEFT JOIN recipes r ON r.recipe_id = t.recipe_id AND r.visibility = 'public'
          LEFT JOIN accounts a ON a.user_id = r.owner_id AND a.is_active
-         WHERE s.kind = 'tool' AND s.name LIKE ?
+         WHERE s.kind = 'tool' AND LOWER(s.name) LIKE ?
          GROUP BY s.id, s.name
          HAVING count > 0 OR s.name IN (?)
          ORDER BY count DESC, s.id
          LIMIT ?`,
-        [`%${escapeLike(q)}%`, DEFAULT_TOOLS, limit]
+        [containsPattern(q), DEFAULT_TOOLS, limit]
     );
     return rows.map((row) => ({ name: row.name, count: Number(row.count) }));
 }

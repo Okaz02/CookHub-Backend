@@ -67,6 +67,17 @@ test('ランキングと検索', { skip }, async (t) => {
         assert.ok((await titles(search({ q: '秘密' }), member)).includes('秘密の煮物'));
     });
 
+    await t.test('大文字と小文字だけが違っても見つかる', async () => {
+        const chef = await app.register('ChefAnna');
+        await app.save(chef, { title: 'BBQソース', description: 'Easy', tools: ['Air fryer'], ingredients: [{ name: 'Olive oil', amount: '10g' }] });
+        for (const q of ['bbq', 'BBQ', 'easy', 'OLIVE', 'chefanna']) {
+            assert.deepEqual(await titles(search({ q })), ['BBQソース'], q);
+        }
+        const names = async (path) => (await app.call('GET', path)).body.data.map(({ username, name }) => username ?? name);
+        assert.deepEqual(await names('/users?q=CHEF'), ['ChefAnna']);
+        assert.deepEqual([await names('/recipes/setup-tags?q=ih'), await names('/recipes/setup-tags?q=AIR')], [['IH'], ['Air fryer']]);
+    });
+
     await t.test('器具の検索は、一致した数の多い順に出し、レシピに無い器具を教える', async () => {
         await app.save(owner, { title: '焼き飯', tools: ['IH', 'ガス', 'フライパン'] });
         await app.save(owner, { title: 'トースト', tools: ['トースター'] });

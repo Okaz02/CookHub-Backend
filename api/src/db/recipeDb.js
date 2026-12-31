@@ -3,7 +3,7 @@ const { httpError } = require('../utils/httpError');
 const { withTransaction, withVersionedTransaction } = require('./transaction');
 const content = require('./recipeContentDb');
 const { generatePublicId } = require('../utils/publicId');
-const { escapeLike } = require('../utils/escapeLike');
+const { containsPattern } = require('../utils/containsPattern');
 
 function collaboratorIdsColumn(recipeAlias, role = null) {
     const roleFilter = role ? ` AND c.role = '${role}'` : '';
@@ -94,6 +94,8 @@ async function descendsFromPrivateRecipeOfOthers(recipeId, userId) {
 }
 
 const STARS_COUNT = '(SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id)';
+const ALL_STARS_JOIN = `LEFT JOIN (SELECT recipe_id, COUNT(*) AS stars_count FROM recipe_stars GROUP BY recipe_id) liked
+    ON liked.recipe_id = r.recipe_id`;
 
 async function listRecipesSelectedBy(idQuery, params) {
     const [rows] = await pool.query(idQuery, params);
@@ -120,8 +122,7 @@ async function listPopularRecipes({ offset, limit }) {
             `SELECT r.recipe_id, r.owner_id, r.updated_at, COALESCE(liked.stars_count, 0) AS score
              FROM recipes r
              JOIN accounts a ON a.user_id = r.owner_id
-             LEFT JOIN (SELECT recipe_id, COUNT(*) AS stars_count FROM recipe_stars GROUP BY recipe_id) liked
-                 ON liked.recipe_id = r.recipe_id
+             ${ALL_STARS_JOIN}
              WHERE ${isPublic('r', 'a')}`
         ),
         [limit, offset]
@@ -143,9 +144,9 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, { offset, 
     const hasTools = tools.length > 0;
 
     if (q) {
-        const pattern = `%${escapeLike(q)}%`;
-        conditions.push(`(rc.title LIKE ? OR rc.description LIKE ? OR a.username LIKE ?
-            OR r.recipe_id IN (SELECT i.recipe_id FROM recipe_ingredients i WHERE i.name LIKE ?))`);
+        const pattern = containsPattern(q);
+        conditions.push(`(LOWER(rc.title) LIKE ? OR LOWER(rc.description) LIKE ? OR LOWER(a.username) LIKE ?
+            OR r.recipe_id IN (SELECT i.recipe_id FROM recipe_ingredients i WHERE LOWER(i.name) LIKE ?))`);
         params.push(pattern, pattern, pattern, pattern);
     }
     if (servings !== null) {
@@ -158,9 +159,10 @@ async function searchRecipes({ q, tools, servings = null }, viewerId, { offset, 
          FROM recipes r
          JOIN recipe_contents rc ON rc.recipe_id = r.recipe_id
          JOIN accounts a ON a.user_id = r.owner_id
+         ${ALL_STARS_JOIN}
          ${hasTools ? TOOL_MATCH : ''}
          WHERE ${conditions.join(' AND ')}
-         ORDER BY ${hasTools ? 'tool_match.matched_count DESC, tool_match.tool_count,' : ''} ${STARS_COUNT} DESC, r.updated_at DESC, r.recipe_id DESC
+         ORDER BY ${hasTools ? 'tool_match.matched_count DESC, tool_match.tool_count,' : ''} COALESCE(liked.stars_count, 0) DESC, r.updated_at DESC, r.recipe_id DESC
          LIMIT ? OFFSET ?`,
         [...(hasTools ? [tools] : []), ...params, limit, offset]
     );

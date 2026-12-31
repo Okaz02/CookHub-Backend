@@ -397,7 +397,7 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/accounts/logout` | 必須 | なし | 使っているトークンを無効にする |
 | GET | `/api/users/me` | 必須 | なし | 自分のプロフィール・レシピ・提案 |
 | PATCH | `/api/users/me` | 必須 | 任意 `avatar_url` `bio` | アイコン画像と自己紹介の変更 |
-| GET | `/api/users?q=&limit=` | 任意 | なし | ユーザー名で検索 |
+| GET | `/api/users?q=&limit=` | 任意 | なし | ユーザー名で検索（大文字と小文字は区別しない） |
 | GET | `/api/users/me/kitchens` | 必須 | なし | 自分のマイキッチン一覧 |
 | POST | `/api/users/me/kitchens` | 必須 | 必須 `name` | マイキッチンを登録 |
 | PUT | `/api/users/me/kitchens/:kitchenId` | 必須 | 必須 `name` | マイキッチンを更新 |
@@ -411,7 +411,7 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
 | PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成。`commit_message` は必須） | レシピの保存。`id` が無ければ作成、あれば更新（更新は編集できるメンバーのみ。`visibility` の変更はオーナーのみ） |
 | GET | `/api/recipes/home?list=&offset=&limit=` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
-| GET | `/api/recipes/search?q=&tools=&tool=&servings=&offset=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
+| GET | `/api/recipes/search?q=&tools=&tool=&servings=&offset=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数）。キーワードの大文字と小文字は区別しない |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
 | GET | `/api/recipes/ingredients?q=` | 任意 | なし | 材料名が食品の辞書にあるか |
 | GET | `/api/recipes/mine?list=&offset=&limit=` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
