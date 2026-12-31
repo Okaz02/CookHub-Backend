@@ -49,7 +49,7 @@ router.put('/', requireAuth, recipeWriteLimit, respond(200, (req, userId) => ser
 router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId)));
 router.get('/search', optionalAuth, recipeSearchLimit, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
 router.get('/setup-tags', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listSetupTags(req.query)));
-router.get('/ingredients', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listIngredients(req.query)));
+router.get('/ingredients', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.recognizeIngredient(req.query)));
 router.get('/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listMyRecipes(userId)));
 
 router.get('/:id', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));

@@ -4,9 +4,8 @@ const recipeDb = require('../db/recipeDb');
 const recipeContentDb = require('../db/recipeContentDb');
 const accountDb = require('../db/accountDb');
 const setupTagDb = require('../db/setupTagDb');
-const ingredientDb = require('../db/ingredientDb');
 const numbers = require('./recipeNumbers');
-const { findFood, searchFoodNames, parseAmountText, formatAmountText } = require('./foodTable');
+const { findFood, parseAmountText, formatAmountText } = require('./foodTable');
 const { toChangeSections } = require('./recipeChanges');
 const {
     MAX_LINES,
@@ -17,6 +16,7 @@ const {
     forkSchema,
     searchQuerySchema,
     suggestionQuerySchema,
+    ingredientQuerySchema,
     pullRequestSchema,
     commentSchema,
     collaboratorSchema,
@@ -425,16 +425,9 @@ async function listSetupTags(query) {
     return { ok: true, data: await setupTagDb.listSetupTags(q, limit) };
 }
 
-async function listIngredients(query) {
-    const { q, limit } = v.parse(suggestionQuerySchema, query ?? {});
-    const used = await ingredientDb.listUsedNames(q, limit);
-    const counts = new Map(used.map((item) => [item.name, item.count]));
-    const names = [...new Set([...searchFoodNames(q), ...used.map((item) => item.name)])];
-    const data = names
-        .map((name) => ({ name, registered: findFood(name)?.exact === true, count: counts.get(name) ?? 0 }))
-        .sort((a, b) => (b.name === q) - (a.name === q) || b.count - a.count || b.registered - a.registered)
-        .slice(0, limit);
-    return { ok: true, data };
+function recognizeIngredient(query) {
+    const { q } = v.parse(ingredientQuerySchema, query ?? {});
+    return { ok: true, data: { registered: findFood(q)?.exact ?? false } };
 }
 
 const ACTIVE_DAYS = 30;
@@ -867,7 +860,7 @@ module.exports = {
     deleteCheckedRecipe,
     searchRecipes,
     listSetupTags,
-    listIngredients,
+    recognizeIngredient,
     listRecipesOfUser,
     getUserPage,
     getOwnPage,

@@ -105,6 +105,12 @@ test('認証と入力の間違いは決まった形の JSON で返す', async ()
     assert.equal(missing.status, 404);
 });
 
+test('材料名は、書き方が違っても辞書にあれば登録済みと答える', async () => {
+    const recognized = async (q) => (await app.call('GET', `/recipes/ingredients?${new URLSearchParams({ q })}`)).body.data.registered;
+    assert.deepEqual(await Promise.all(['玉ねぎ', 'タマネギ', '玉ねぎ（みじん切り）'].map(recognized)), [true, true, true]);
+    assert.deepEqual(await Promise.all(['わが家の玉ねぎだれ', '謎の粉', ''].map(recognized)), [false, false, false]);
+});
+
 test('長すぎる分量は、読み取る前に断る', async () => {
     const saves = state.updates.length;
     const body = { id: RECIPE_ID, title: '肉じゃが', ingredients: [{ name: '塩', amount: `a${' '.repeat(150_000)}a` }] };

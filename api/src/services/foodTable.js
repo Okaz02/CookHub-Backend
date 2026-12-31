@@ -117,12 +117,6 @@ function findFood(name) {
 }
 
 // Weight per volume only for foods with a known spoon weight; others are not guessed.
-// Dictionary names containing q, for ingredient suggestions.
-function searchFoodNames(q) {
-    const key = nameKey(q);
-    return foods.flatMap((food) => food.names).filter((name) => nameKey(name).includes(key));
-}
-
 function gramsPerMl(food) {
     return food?.tbsp ? food.tbsp / 15 : null;
 }
@@ -276,7 +270,6 @@ module.exports = {
     formatAmountText,
     nameKey,
     findFood,
-    searchFoodNames,
     gramsPerMl,
     toGrams,
     nutritionOf,

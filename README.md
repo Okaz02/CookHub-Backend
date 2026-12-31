@@ -365,7 +365,7 @@ IPv6 は /64 を1つのIPとして数える。
 | GET | `/api/recipes/home` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
 | GET | `/api/recipes/search?q=&tools=&tool=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
-| GET | `/api/recipes/ingredients?q=&limit=` | 任意 | なし | 材料名の候補 |
+| GET | `/api/recipes/ingredients?q=` | 任意 | なし | 材料名が食品の辞書にあるか |
 | GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
 | GET | `/api/recipes/:id` | 任意 | なし | レシピ詳細 |
 | GET | `/api/recipes/:id/edit` | 必須 | なし | 編集フォームの形のレシピ（分量は `"200g"` のような1つの文字列。`visibility` はオーナー以外には null） |
@@ -667,12 +667,12 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 `tools` は1つ100文字まで、30個まで。
 
-### GET /api/recipes/setup-tags / GET /api/recipes/ingredients
+### GET /api/recipes/setup-tags
 
-必要なもの: **なし**。`q`（任意。100文字まで）を含む器具名か材料名の候補を、公開レシピで多く使われている順に返す。
+必要なもの: **なし**。`q`（任意。100文字まで）を含む器具名の候補を、公開レシピで多く使われている順に返す。
 `limit` は 1〜50（デフォルト20）。`count` は使っている公開レシピの数。
 
-- `200`: `{ "ok": true, "data": [{ "name": "鍋", "count": 3 }] }`。材料名には、食品の辞書にあるかを示す `registered` も付く
+- `200`: `{ "ok": true, "data": [{ "name": "鍋", "count": 3 }] }`
 
 ### GET /api/recipes/home
 

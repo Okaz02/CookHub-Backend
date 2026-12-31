@@ -181,6 +181,8 @@ const suggestionQuerySchema = v.object({
     limit: queryNumber(50, 20)
 });
 
+const ingredientQuerySchema = v.object({ q: queryText() });
+
 const userSearchSchema = v.object({
     q: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
     limit: queryNumber(50, 20)
@@ -252,6 +254,7 @@ module.exports = {
     forkSchema,
     searchQuerySchema,
     suggestionQuerySchema,
+    ingredientQuerySchema,
     userSearchSchema,
     ownerRecipesQuerySchema,
     pullRequestSchema,
