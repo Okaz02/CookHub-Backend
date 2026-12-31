@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { findFood, parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
+const { findFood, formatAmountText, parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
 
 const LONGEST_BODY = 200_000;
 
@@ -14,7 +14,7 @@ function millisecondsFor(work) {
 
 test('長い空白をはさんだ分量でも、読み取りの時間は長さに比例する', () => {
     const spaces = ' '.repeat(LONGEST_BODY);
-    for (const text of [`a${spaces}a`, `1${spaces}1`, `大さじ${spaces}a`]) {
+    for (const text of [`a${spaces}a`, `1${spaces}1`, `大さじ${spaces}a`, `1${spaces}½`]) {
         assert.ok(millisecondsFor(() => parseAmountText(text)) < 500, `${text.slice(0, 3).trim()} …`);
     }
 });
@@ -32,6 +32,9 @@ test('分量の読み取り方は変わらない', () => {
         '大さじ1と1/2': { amount: 1.5, unit: '大さじ' },
         '大さじ  1': { amount: 1, unit: '大さじ' },
         '1/2個': { amount: 0.5, unit: '個' },
+        '½カップ': { amount: 0.5, unit: 'カップ' },
+        '大さじ1½': { amount: 1.5, unit: '大さじ' },
+        '１ ¾個': { amount: 1.75, unit: '個' },
         '3': { amount: 3, unit: null },
         '1〜2個': { amount: null, unit: '1〜2個' },
         '1 〜個': { amount: 1, unit: '〜個' },
@@ -43,6 +46,14 @@ test('分量の読み取り方は変わらない', () => {
     for (const [text, parsed] of Object.entries(expected)) {
         assert.deepEqual(parseAmountText(text), parsed, text);
     }
+});
+
+test('分数で書いた分量は、小数第2位で保存しても同じ分数に戻る', () => {
+    for (const text of ['1/8個', '1/6個', '大さじ1/3', 'カップ3/8', '5/8本', '1と5/6枚', '小さじ2と7/8']) {
+        const { amount, unit } = parseAmountText(text);
+        assert.equal(formatAmountText({ amount: Number(amount.toFixed(2)), unit }), text);
+    }
+    assert.equal(formatAmountText({ amount: 0.13, unit: 'kg' }), '0.13kg');
 });
 
 test('人数を変えた分量は、量りやすい単位と数に丸める', () => {

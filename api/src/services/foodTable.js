@@ -25,7 +25,11 @@ function normalizeUnit(unit) {
 
 const isLeadingUnit = (unit) => unitByName.get(unit)?.prefix === true;
 
-const READABLE_FRACTIONS = [[1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4']];
+const READABLE_FRACTIONS = [
+    [1 / 8, '1/8'], [1 / 6, '1/6'], [1 / 4, '1/4'], [1 / 3, '1/3'], [3 / 8, '3/8'], [1 / 2, '1/2'],
+    [5 / 8, '5/8'], [2 / 3, '2/3'], [3 / 4, '3/4'], [5 / 6, '5/6'], [7 / 8, '7/8']
+];
+const NUMBER_BEFORE_FRACTION_LETTER = /(?<=[\d０-９])\s*(?=[¼-¾⅐-⅞])/g;
 const QUANTITY = String.raw`\d+と\d+/\d+|\d+/\d+|\d+(?:\.\d+)?`;
 const UNIT_THEN_QUANTITY = new RegExp(String.raw`^(\D*[^\d\s])\s*(${QUANTITY})$`);
 const QUANTITY_THEN_UNIT = new RegExp(String.raw`^(${QUANTITY})((?![〜~～-])\D*)$`);
@@ -40,7 +44,7 @@ function parseQuantity(text) {
 }
 
 function parseAmountText(text) {
-    const value = String(text ?? '').normalize('NFKC').trim();
+    const value = String(text ?? '').replace(NUMBER_BEFORE_FRACTION_LETTER, 'と').normalize('NFKC').replaceAll('⁄', '/').trim();
     if (value === '') {
         return { amount: null, unit: null };
     }
