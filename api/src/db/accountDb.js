@@ -310,7 +310,6 @@ module.exports = {
     deletePendingRegistration,
     replacePasswordReset,
     takePasswordResetUserId,
-    getAccountById,
     updateProfileFields,
     listAccountStats,
     getAccountStats,
