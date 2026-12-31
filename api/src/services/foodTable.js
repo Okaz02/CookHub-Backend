@@ -203,6 +203,13 @@ function roundGrams(value) {
     return value >= 10 ? Math.round(value) : Math.max(0.5, half(value));
 }
 
+function roundWeight(value, unit) {
+    if (unit !== 'kg') {
+        return { amount: roundGrams(value), unit };
+    }
+    return value < 1 ? { amount: roundGrams(value * 1000), unit: 'g' } : { amount: round(value, 2), unit };
+}
+
 function roundCount(value) {
     if (value < 1) {
         return quarter(value);
@@ -238,28 +245,22 @@ function scaleIngredient(item, ratio, { grams = false } = {}) {
         return { ...item, unit };
     }
     const definition = unitByName.get(unit);
-    if (grams && definition?.group !== 'weight') {
-        const weight = toGrams({ ...item, unit });
-        if (weight != null) {
-            return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
-        }
+    const weight = grams && definition?.group !== 'weight' ? toGrams({ ...item, unit }) : null;
+    if (weight != null) {
+        return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
     }
     const scaled = value * ratio;
-    if (definition?.group === 'weight') {
-        if (unit !== 'kg') {
-            return { ...item, amount: roundGrams(scaled), unit };
-        }
-        return scaled < 1
-            ? { ...item, amount: roundGrams(scaled * 1000), unit: 'g' }
-            : { ...item, amount: round(scaled, 2), unit };
+    switch (definition?.group) {
+        case 'weight':
+            return { ...item, ...roundWeight(scaled, unit) };
+        case 'volume':
+            return { ...item, ...roundVolume(scaled * definition.factor, unit) };
+        case 'pinch':
+        case 'word':
+            return { ...item, unit };
+        default:
+            return { ...item, amount: roundCount(scaled), unit };
     }
-    if (definition?.group === 'volume') {
-        return { ...item, ...roundVolume(scaled * definition.factor, unit) };
-    }
-    if (definition?.group === 'pinch' || definition?.group === 'word') {
-        return { ...item, unit };
-    }
-    return { ...item, amount: roundCount(scaled), unit };
 }
 
 module.exports = {

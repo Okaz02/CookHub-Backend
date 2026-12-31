@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { parseAmountText } = loadModule('services/foodTable.js');
+const { parseAmountText, scaleIngredient } = loadModule('services/foodTable.js');
 
 const LONGEST_BODY = 200_000;
 
@@ -37,4 +37,16 @@ test('分量の読み取り方は変わらない', () => {
     for (const [text, parsed] of Object.entries(expected)) {
         assert.deepEqual(parseAmountText(text), parsed, text);
     }
+});
+
+test('人数を変えた分量は、量りやすい単位と数に丸める', () => {
+    const scaled = (amount, unit, ratio, options) => {
+        const line = scaleIngredient({ name: '砂糖', amount, unit }, ratio, options);
+        return [line.amount, line.unit];
+    };
+    assert.deepEqual(
+        [scaled(1, 'kg', 0.5), scaled(1, 'kg', 1.5), scaled(333, 'g', 1), scaled(1, '小さじ', 3), scaled(1, '大さじ', 1 / 3), scaled(3, '個', 0.5)],
+        [[500, 'g'], [1.5, 'kg'], [335, 'g'], [1, '大さじ'], [1, '小さじ'], [1.5, '個']]
+    );
+    assert.deepEqual([scaled(null, '少々', 2), scaled(1, '大さじ', 2, { grams: true })], [[null, '少々'], [18, 'g']]);
 });
