@@ -58,7 +58,13 @@ const content = { title: '肉じゃが', description: 'old', thumbnail: null, se
 const state = { updates: [] };
 
 mockModule('db/pool.js', { pool: {}, databaseName: 'test' });
-mockModule('db/setupTagDb.js', { registerSetupTags: async () => {} });
+mockModule('db/setupTagDb.js', {
+    registerSetupTags: async ({ tools }) => {
+        if (tools?.includes('断られる器具')) {
+            throw new Error('registerSetupTags refused');
+        }
+    }
+});
 mockModule('db/recipeContentDb.js', {
     listCommits: async () => [commitRow],
     countCommits: async () => 1,
@@ -99,6 +105,14 @@ test('保存では変わった列だけを書き込む', async () => {
     const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body });
     assert.equal(res.status, 200);
     assert.deepEqual(state.updates.at(-1), { changes: { description: 'new' }, message: '説明を足した' });
+});
+
+test('器具の名前を覚えられずに失敗と答えたときは、レシピも保存していない', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const saves = state.updates.length;
+    const body = { id: RECIPE_ID, title: '肉じゃが', tools: ['断られる器具'], commit_message: '器具を足す' };
+    assert.equal((await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body })).status, 500);
+    assert.equal(state.updates.length, saves);
 });
 
 test('変更メモの無い保存は、新しいレシピでも編集でも断る', async () => {

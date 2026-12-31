@@ -350,8 +350,8 @@ async function requireRoomForRecipe(ownerId) {
 async function createRecipe(ownerId, payload, changeNote) {
     const recipe = v.parse(createRecipeSchema, payload);
     await requireRoomForRecipe(ownerId);
-    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, changeNote);
     await setupTagDb.registerSetupTags(recipe);
+    const { recipeId, commit } = await recipeDb.createRecipe(ownerId, recipe, changeNote);
     return { ok: true, commit, data: await getSavedRecipe(recipeId, ownerId) };
 }
 
@@ -388,8 +388,8 @@ async function applyUpdate(userId, recipeId, existing, payload, event) {
         ...payload
     });
     const changes = Object.fromEntries(Object.entries(recipe).filter(([key, value]) => value !== existing[key]));
-    const { commit } = await recipeDb.updateRecipe(recipeId, userId, changes, event);
     await setupTagDb.registerSetupTags(recipe);
+    const { commit } = await recipeDb.updateRecipe(recipeId, userId, changes, event);
     return { ok: true, commit, data: await getSavedRecipe(recipeId, userId) };
 }
 
