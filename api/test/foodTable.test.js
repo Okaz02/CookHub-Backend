@@ -35,6 +35,8 @@ test('分量の読み取り方は変わらない', () => {
         '½カップ': { amount: 0.5, unit: 'カップ' },
         '大さじ1½': { amount: 1.5, unit: '大さじ' },
         '１ ¾個': { amount: 1.75, unit: '個' },
+        '小さじ11⁄2': { amount: 1.5, unit: '小さじ' },
+        '103⁄4カップ': { amount: 10.75, unit: 'カップ' },
         '3': { amount: 3, unit: null },
         '1〜2個': { amount: null, unit: '1〜2個' },
         '1 〜個': { amount: 1, unit: '〜個' },
