@@ -29,6 +29,7 @@ const ONE_MINUTE = 60 * 1000;
 const ONE_HOUR = 60 * ONE_MINUTE;
 const recipeWriteLimit = rateLimit({ name: 'recipe-write', windowMs: ONE_HOUR, max: 300, key: byAccount });
 const recipePostLimit = rateLimit({ name: 'recipe-post', windowMs: ONE_HOUR, max: 120, key: byAccount });
+const recipeMarkLimit = rateLimit({ name: 'recipe-mark', windowMs: ONE_HOUR, max: 600, key: byAccount });
 const recipeReadLimit = rateLimit({ name: 'recipe-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 const recipeSearchLimit = rateLimit({ name: 'recipe-search', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 const recipeSuggestLimit = rateLimit({ name: 'recipe-suggest', windowMs: ONE_MINUTE, max: 120, key: byAccountOrNetwork });
@@ -65,15 +66,15 @@ router.post('/:id/commits/:commitId/restore', requireAuth, recipeWriteLimit, byC
 )));
 
 router.get('/:id/family', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeFamily(req.params.id, userId)));
-router.post('/:id/star', requireAuth, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, true)));
-router.delete('/:id/star', requireAuth, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, false)));
+router.post('/:id/star', requireAuth, recipeMarkLimit, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, true)));
+router.delete('/:id/star', requireAuth, recipeMarkLimit, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, false)));
 
 router.get('/:id/collaborators', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.listCheckedCollaborators(req.params.id, userId)));
 router.post('/:id/collaborators', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.addCheckedCollaborator(userId, req.params.id, req.body)));
-router.patch('/:id/collaborators/:userId', requireAuth, byCollaborator, respond(200, (req, userId) => (
+router.patch('/:id/collaborators/:userId', requireAuth, recipeMarkLimit, byCollaborator, respond(200, (req, userId) => (
     service.setCheckedCollaboratorRole(userId, req.params.id, req.params.userId, req.body)
 )));
-router.delete('/:id/collaborators/:userId', requireAuth, byCollaborator, respond(200, (req, userId) => (
+router.delete('/:id/collaborators/:userId', requireAuth, recipeMarkLimit, byCollaborator, respond(200, (req, userId) => (
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));
 
@@ -85,6 +86,6 @@ router.post('/:id/pull-request/merge', requireAuth, recipeWriteLimit, byPullRequ
 router.post('/:id/pull-request/comments', requireAuth, recipePostLimit, byPullRequest, respond(201, (req, userId) => (
     service.createCheckedComment(userId, req.params.id, req.body)
 )));
-router.post('/:id/pull-request/close', requireAuth, byPullRequest, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
+router.post('/:id/pull-request/close', requireAuth, recipeMarkLimit, byPullRequest, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
 
 module.exports = router;

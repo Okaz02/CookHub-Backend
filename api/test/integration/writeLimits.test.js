@@ -57,6 +57,32 @@ test('書き込みの上限', { skip }, async (t) => {
         assert.deepEqual(statuses, [201, 429, 429, 429]);
     });
 
+    await t.test('いいねやプロフィールなどの小さな書き込みも、それぞれ1人1時間600回まで', async () => {
+        process.env.RATE_LIMIT_DISABLED = 'false';
+        const kitchen = { name: '台所', servings: 2, tools: [] };
+        for (const [name, calls] of Object.entries({
+            'recipe-mark': [
+                ['POST', `/recipes/${recipe.id}/star`],
+                ['DELETE', `/recipes/${recipe.id}/star`],
+                ['PATCH', `/recipes/${recipe.id}/collaborators/${other.user_id}`, { role: 'editor' }],
+                ['DELETE', `/recipes/${recipe.id}/collaborators/${other.user_id}`],
+                ['POST', `/recipes/${proposal.id}/pull-request/close`]
+            ],
+            'user-write': [
+                ['PATCH', '/users/me', { bio: '最後' }],
+                ['POST', '/users/me/kitchens', kitchen],
+                ['PUT', '/users/me/kitchens/1', kitchen],
+                ['DELETE', '/users/me/kitchens/1'],
+                ['POST', '/users/other/follow'],
+                ['DELETE', '/users/other/follow'],
+                ['PATCH', '/users/me', { bio: '超過' }]
+            ]
+        })) {
+            await useUp(name, owner, 599);
+            assert.deepEqual(await statusesOf(owner, calls), calls.map((_, index) => (index === 0 ? 200 : 429)), name);
+        }
+    });
+
     await t.test('レシピは1人1000件、メンバーは1つのレシピに100人まで', async () => {
         process.env.RATE_LIMIT_DISABLED = 'true';
         const collector = await app.register('collector');
