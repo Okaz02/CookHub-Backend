@@ -66,7 +66,7 @@ function portContent(content, { servings = null, grams = false }) {
     const target = servings ?? content.servings;
     const ratio = content.servings && target ? target / content.servings : 1;
     const ingredients = content.ingredients.map((item) => scaleIngredient(item, ratio, { grams }));
-    return { servings: target ?? null, ratio, ingredients };
+    return { servings: target ?? null, ingredients };
 }
 
 module.exports = {

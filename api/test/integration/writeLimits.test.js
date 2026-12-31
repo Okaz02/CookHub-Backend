@@ -45,17 +45,16 @@ test('書き込みの上限', { skip }, async (t) => {
         assert.deepEqual(await statusesOf(other, [['PUT', '/recipes', { title: 'ほかの人' }]]), [200]);
     });
 
-    await t.test('提案・コメント・質問・メンバーの追加は、合わせて1人1時間120回まで', async () => {
+    await t.test('提案・コメント・メンバーの追加は、合わせて1人1時間120回まで', async () => {
         await useUp('recipe-post', other, 119);
         process.env.RATE_LIMIT_DISABLED = 'false';
         const statuses = await statusesOf(other, [
             ['POST', `/recipes/${proposal.id}/pull-request/comments`, { body: '最後' }],
             ['POST', `/recipes/${proposal.id}/pull-request/comments`, { body: '超過' }],
             ['POST', `/recipes/${fork.id}/pull-request/create`, { title: '超過' }],
-            ['POST', `/recipes/${recipe.id}/issue/create`, { title: '超過' }],
             ['POST', `/recipes/${fork.id}/collaborators`, { username: 'owner', role: 'editor' }]
         ]);
-        assert.deepEqual(statuses, [201, 429, 429, 429, 429]);
+        assert.deepEqual(statuses, [201, 429, 429, 429]);
     });
 
     await t.test('レシピは1人1000件、メンバーは1つのレシピに100人まで', async () => {

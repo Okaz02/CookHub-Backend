@@ -28,7 +28,7 @@ router.get('/', optionalAuth, userSearchLimit, async (req, res) => {
 });
 
 router.get('/me', requireAuth, userReadLimit, async (req, res) => {
-    res.status(200).json(await getOwnPage(req.account.user_id));
+    res.status(200).json(await getOwnPage(req.account));
 });
 
 router.patch('/me', requireAuth, async (req, res) => {

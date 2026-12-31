@@ -39,7 +39,7 @@ git の概念をそのまま借りた名前で、これは意図的に残して�
 
 | 層 | 責務 |
 | --- | --- |
-| `db/` | 生の永続化操作のみ。権限チェックもレスポンス整形もしない。`recipeContentDb.js` がバージョン管理するレシピの中身、`recipeDb.js` がそれ以外（レシピの登録・メンバー・いいね・提案・コメント・Issue）を扱う |
+| `db/` | 生の永続化操作のみ。権限チェックもレスポンス整形もしない。`recipeContentDb.js` がバージョン管理するレシピの中身、`recipeDb.js` がそれ以外（レシピの登録・メンバー・いいね・提案・コメント）を扱う |
 | `schemas/` | 受け付ける入力の型・必須・上限の定義。Valibot のスキーマだけを置く |
 | `services/` | 権限判定、スキーマによる入力検証、DB行→APIレスポンスへの変換 |
 | `routes/` | HTTPの入出力のみ。`req.account?.user_id` を service に渡すだけ |
@@ -127,7 +127,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 #### 履歴対象外のテーブル
 
 残りのテーブルはすべて `dolt_ignore` に登録してあり、`DOLT_COMMIT('-A')` でもコミットされない。
-いいね・メンバーの追加・提案の作成や見送り・コメント・Issue・アカウント登録などはコミットを作らない。
+いいね・メンバーの追加・提案の作成や見送り・コメント・アカウント登録などはコミットを作らない。
 
 | テーブル | 役割 |
 | --- | --- |
@@ -143,7 +143,7 @@ Dolt のコミットに入るのは、この4つのテーブルだけ。
 | `recipe_collaborators` | 共同編集者（`recipe_id` と `user_id` の組）。オーナー本人は入れない |
 | `recipe_stars` | いいね。`stars_count` はここから数える |
 | `recipe_pull_requests` | 提案（`source_recipe_id` → `target_recipe_id`） |
-| `recipe_issues` | レシピへの Issue |
+| `recipe_issues` | レシピへの Issue の記録。作るAPIはもう無く、以前の行だけが残る |
 | `recipe_pull_request_comments` | 提案へのコメント |
 | `recipe_events` | レシピの変更の記録（`recipe_id` / `actor_id` / `kind` / `message` / `feed_note` / `commit_hash`）。フォローのフィード・`changes_count` / `last_change`・「活発なレシピ」の集計に使う |
 | `recipe_commits` | レシピごとのコミットの一覧（`recipe_id` / `commit_hash` / `author_id`）。変更履歴と作者の表示に使う |
@@ -295,12 +295,12 @@ SHA-256 ハッシュしか保存しないため、発行時のレスポンス以
 | `register` | 15分あたり、IPごとに5回 |
 | `uploads/images` | 1時間あたり、ユーザーごとに100回 |
 | レシピの保存・フォーク・復元・削除・提案の取り込み | 1時間あたり、ユーザーごとに合わせて300回 |
-| 提案・コメント・Issue の作成、共同編集者の追加 | 1時間あたり、ユーザーごとに合わせて120回 |
-| レシピの詳細・家系図・履歴・換算・提案・コメント・共同編集者の読み取り | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
+| 提案・コメントの作成、共同編集者の追加 | 1時間あたり、ユーザーごとに合わせて120回 |
+| レシピの詳細・家系図・履歴・提案・共同編集者の読み取り | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `recipes/search` | 1分あたり60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `recipes/setup-tags`・`recipes/ingredients` | 1分あたり、合わせて120回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `users?q=` | 1分あたり120回（ログイン中はユーザーごと、未ログインはIPごと） |
-| ホーム・人気・活発・フィード・自分のレシピ・共有・自分の提案の一覧、`recipes/:id/edit` | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
+| ホーム・自分のレシピの一覧、`recipes/:id/edit` | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `users/me`・`users/me/kitchens`・`users/:username` 以下の読み取り | 1分あたり、合わせて60回（ログイン中はユーザーごと、未ログインはIPごと） |
 | `accounts/session` | 1分あたり、ユーザーごとに60回 |
 
@@ -317,7 +317,7 @@ IPv6 は /64 を1つのIPとして数える。
 | 1人のマイキッチン | 100件（超えると `409`） |
 | 1人の画像の合計 | `UPLOAD_ACCOUNT_BYTES`（超えると `409`） |
 | 同時に受け取る画像 | 1人4枚、全体で40枚。残りは順番を待ち、1人の待ちが40枚を超えると `429` |
-| 人気（`popular`）・活発（`active`）の一覧 | 1人のレシピは3件まで（ホームも同じ） |
+| ホームの人気・活発の一覧 | 1人のレシピは3件まで |
 | 一覧で返す件数 | レシピ・フォローは1000件、提案は新しい100件、コメントは新しい200件 |
 | 一覧で返す長い文 | `description` と提案の `content` は先頭の200文字。全部は詳細で返す |
 
@@ -363,16 +363,10 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/uploads/images` | 必須 | 必須 画像のバイナリ | 画像アップロード（URLを返す） |
 | PUT | `/api/recipes` | 必須 | `GET /api/recipes/:id/edit` と同じ形（`id` が null なら作成） | レシピの保存。`id` が無ければ作成、あれば更新（更新はメンバーのみ。`visibility` の変更はオーナーのみ） |
 | GET | `/api/recipes/home` | 任意 | なし | ホーム（フィード・活発なレシピ・人気のレシピ） |
-| GET | `/api/recipes/popular` | 任意 | なし | 人気（いいね順）の公開レシピ一覧 |
-| GET | `/api/recipes/active` | 任意 | なし | 最近よく手が入っている公開レシピ一覧 |
 | GET | `/api/recipes/search?q=&tools=&tool=&servings=&limit=` | 任意 | なし | レシピ検索（キーワード・器具・人数） |
 | GET | `/api/recipes/setup-tags?q=&limit=` | 任意 | なし | 器具名の候補 |
 | GET | `/api/recipes/ingredients?q=&limit=` | 任意 | なし | 材料名の候補 |
-| GET | `/api/recipes/feed` | 必須 | なし | フォロー中のユーザーが公開レシピに加えた変更の一覧 |
 | GET | `/api/recipes/mine` | 必須 | なし | 自分のレシピ（公開・非公開・共有されたもの） |
-| GET | `/api/recipes/shared` | 必須 | なし | 共同編集者として招待されているレシピ一覧 |
-| GET | `/api/recipes/pull-requests/mine` | 必須 | なし | 自分が送った提案の一覧 |
-| GET | `/api/recipes/pull-requests/received` | 必須 | なし | 自分のレシピに届いた提案の一覧 |
 | GET | `/api/recipes/:id` | 任意 | なし | レシピ詳細 |
 | GET | `/api/recipes/:id/edit` | 必須 | なし | 編集フォームの形のレシピ（分量は `"200g"` のような1つの文字列。`visibility` はオーナー以外には null） |
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
@@ -386,16 +380,12 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` `role` | 共同編集者を追加（オーナーのみ） |
 | PATCH | `/api/recipes/:id/collaborators/:userId` | 必須 | 必須 `role` | 共同編集者の役割の変更（オーナーのみ） |
 | DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
-| GET | `/api/recipes/:id/port` | 任意 | 任意 `servings` `grams` | 人数・単位を換算した材料（作らずに確かめる） |
 | POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
-| GET | `/api/recipes/:id/pull-requests` | 任意 | なし | そのレシピに届いた提案の一覧 |
 | POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | 提案の作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | 提案の詳細と差分（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/merge` | 必須 | 必須 `expected_head` 任意 `commit_message` | 提案の取り込み（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/close` | 必須 | なし | 提案を見送る（`:id` = **提案のID**） |
-| GET | `/api/recipes/:id/pull-request/comments` | 任意 | なし | 提案へのコメントと提案後の更新（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/comments` | 必須 | 必須 `body` | 提案にコメントする（`:id` = **提案のID**） |
-| POST | `/api/recipes/:id/issue/create` | 必須 | 必須 `title` | Issue 作成 |
 
 `Content-Type: application/json` を付けてボディを送る場合、JSONとして壊れていると
 `400` になる（ボディを送らないときはヘッダーごと省略してよい）。
@@ -659,11 +649,10 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 | 一覧 | 対象と並び順 |
 | --- | --- |
-| `GET /api/recipes/popular` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順）に最大100件 |
-| `GET /api/recipes/active` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順）に最大100件 |
+| `GET /api/recipes/home` の `popular_recipes` | 公開レシピを `stars_count` の多い順（同数なら更新日時の新しい順）に最大100件 |
+| `GET /api/recipes/home` の `active_recipes` | 公開レシピのうち、直近30日の `recipe_events` の数と新しくできたフォークの数の合計が1以上のものを、合計の多い順（同数なら更新日時の新しい順）に最大100件 |
 | `GET /api/recipes/search` の `recipes` | 閲覧者が見られるレシピのうち、下の条件にすべて合うものを、いいねの多い順（同数なら更新日時の新しい順） |
 | `GET /api/recipes/mine` | `public_recipes` / `private_recipes`（自分がオーナーのもの）と `shared_recipes`（共同編集者になっているもの）。それぞれ更新日時の新しい順 |
-| `GET /api/recipes/shared` | 共同編集者になっているレシピを更新日時の新しい順（`permissions` は `admin: false, push: true`） |
 
 `GET /api/recipes/search` は `{ "ok": true, "data": { "recipes": [...], "users": [...] } }` で、`users` には `q` を名前に含む
 ユーザーが `GET /api/users` と同じ形で入る（`q` が無ければ空）。クエリはどれも任意だが、`q` / `tools` / `servings` のどれか1つは要る（無いと `400`）。
@@ -685,29 +674,30 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 - `200`: `{ "ok": true, "data": [{ "name": "鍋", "count": 3 }] }`。材料名には、食品の辞書にあるかを示す `registered` も付く
 
-### GET /api/recipes/feed
+### GET /api/recipes/home
 
-必要なもの: **トークンのみ**。フォロー中のユーザーが公開レシピに加えた変更（`recipe_events`）を
-新しい順に最大100件返す。他人のレシピへの編集・取り込みも、そのユーザーの操作として入る。
+必要なもの: **なし**。ホーム画面に出す3つの一覧をまとめて返す。未ログインなら `feed_events` は空になる。
+
+- `popular_recipes` / `active_recipes`: 上の表のレシピ
+- `feed_events`: フォロー中のユーザーが公開レシピに加えた変更（`recipe_events`）を、新しい順に最大100件。
+  他人のレシピへの編集・取り込みも、そのユーザーの操作として入る
+
+`feed_events` の1件はこの形。
 
 ```json
 {
-  "ok": true,
-  "data": [
-    {
-      "id": 42,
-      "kind": "update",
-      "message": "レシピを更新: 肉じゃが",
-      "commit": "vs1l2rrki3msk3vcbgn5pmcltab7kc7i",
-      "created_at": "2026-09-17T10:41:58.000Z",
-      "actor": { "user_id": 1, "username": "tanaka", "avatar_url": null },
-      "recipe": { "id": 1, "title": "肉じゃが", "thumbnail": null }
-    }
-  ]
+  "id": 42,
+  "kind": "update",
+  "message": "レシピを更新: 肉じゃが",
+  "feed_note": null,
+  "commit": "vs1l2rrki3msk3vcbgn5pmcltab7kc7i",
+  "created_at": "2026-09-17T10:41:58.000Z",
+  "actor": { "user_id": 1, "username": "tanaka", "avatar_url": null },
+  "recipe": { "id": "AbCdEfGh1234", "title": "肉じゃが", "thumbnail": null }
 }
 ```
 
-`kind` は `recipe_events.kind` と同じ。`commit` は `DOLT_AUTO_COMMIT=false` のとき `null` になる。
+`kind` と `feed_note` は `recipe_events` の列と同じ。`commit` は `DOLT_AUTO_COMMIT=false` のとき `null` になる。
 
 ### GET /api/recipes/:id
 
@@ -730,6 +720,11 @@ Dolt にはコミットしない（`dolt_ignore`）。
   - `parent`: 元レシピ `{ id, title, owner }`。閲覧できない場合は `null`
   - `latest_commit`: このレシピの中身に触れた直近のコミット
   - `starred`: 閲覧者がいいね済みか
+  - `arrangements` / `other_setup_recipes` / `serving_variants`: 家系図の近いレシピから選んだ、直接のアレンジ / 人数や器具の違うもの /
+    ほかの人数ごとに一番いいねの多いもの
+  - `pull_requests`: 届いた[提案](#提案プルリクエストの形)の新しい100件。`open_pull_requests_count` は提案中の数
+  - `pending_proposal`: このレシピから出していて、まだ提案中の提案。無いか、オーナー以外が見たときは `null`
+  - `recent_commits`: 新しい5件のコミット。`commits_count` は件数（最大100）
 - `400`: `:id` の形が違う
 - `404`: レシピが無い、または閲覧できない
 
@@ -842,7 +837,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 必要なもの: **メンバー（オーナーか共同編集者）のトークン**。公開レシピでも、誰と共有しているかは
 メンバー以外には見せない。
 
-- `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null }, "collaborators": [{ "user_id": 2, "username": "sato", "avatar_url": null, "role": "editor", "created_at": "..." }] } }`
+- `200`: `{ "ok": true, "data": { "owner": { "user_id": 1, "username": "tanaka", "avatar_url": null }, "collaborators": [{ "user_id": 2, "username": "sato", "avatar_url": null, "role": "editor", "created_at": "..." }], "followed_users": [] } }`。
+  `followed_users` はオーナーが見たときだけ、フォロー中の人（`GET /api/users/:username/following` と同じ形）が入る
 - `403`: メンバーではない
 - `404`: レシピが無い
 
@@ -909,16 +905,6 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `404`: 元レシピが無い、または閲覧できない
 - `409`: 既に1000件ある
 
-### GET /api/recipes/:id/port
-
-必要なもの: 閲覧できること（`GET /api/recipes/:id` と同じ）。クエリ `servings`（1〜99）と `grams`（`true` / `false`）。
-
-`POST /api/recipes/:id/fork` に同じ `servings` / `grams` を送ったときの材料を、作らずに返す。
-
-- `200`: `{ "ok": true, "data": { "servings": 4, "ratio": 2, "ingredients": [...], "nutrition": {...} } }`。
-  `ingredients` はレシピ詳細と同じ形（`food` / `grams` などが付く）
-- `400`: `servings` が1〜99の整数でない
-
 ### 提案（プルリクエスト）の形
 
 提案を返すAPIはすべてこの形。
@@ -944,7 +930,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 `source_title` / `source_recipe_id` / `target_title` は、閲覧者がそのレシピを見られない場合は `null` になる。
 提案中のあいだだけ、取り込み先のオーナーは非公開の提案元の `source_title` / `source_recipe_id` を見られる。
-`GET /api/recipes/:id/pull-requests` / `pull-requests/received` / `pull-request` では、`proposer` に
+`GET /api/recipes/:id` の `pull_requests`、`GET /api/users/me` の `received_pull_requests`、
+`GET /api/recipes/:id/pull-request` では、`proposer` に
 `GET /api/users/:username` と同じ集計値の `stats` が付く（提案者の実績を見て判断できるように）。
 
 ### POST /api/recipes/:id/pull-request/create
@@ -968,20 +955,6 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `403`: 指定したレシピが自分のものではない / 取り込み先を閲覧できない
 - `404`: レシピ、または取り込み先が無い
 - `409`: 同じフォークからの提案がまだ提案中。取り込まれるか見送るかすれば、次を出せる
-
-### GET /api/recipes/:id/pull-requests
-
-`:id` は**取り込み先のレシピID**。そのレシピに届いた提案を新しい順に返す。
-
-必要なもの: `GET /api/recipes/:id` と同じ。
-
-### GET /api/recipes/pull-requests/mine
-
-必要なもの: **トークンのみ**。自分が送った提案を新しい順に返す。
-
-### GET /api/recipes/pull-requests/received
-
-必要なもの: **トークンのみ**。自分がオーナーのレシピに届いた提案を、提案中（`open`）のものを先にして新しい順に返す。
 
 ### GET /api/recipes/:id/pull-request
 
@@ -1045,13 +1018,6 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `404`: 提案が無い / 閲覧できない
 - `409`: 既に取り込み済み・見送り済み
 
-### GET /api/recipes/:id/pull-request/comments
-
-`:id` は**提案のID**。見られる人は提案の詳細と同じ。
-
-- `200`: `{ "ok": true, "data": [...] }`。`GET /api/recipes/:id/pull-request` の `thread` と同じ形
-- `404`: 提案が無い / 閲覧できない
-
 ### POST /api/recipes/:id/pull-request/comments
 
 必要なもの: **トークン**。提案を見られる人なら誰でも書ける。ボディは `{ "body": "砂糖はそのままなら取り込みます" }`（2000文字まで）。
@@ -1060,40 +1026,3 @@ Dolt にはコミットしない（`dolt_ignore`）。
 - `400`: `body` が空
 - `401`: トークンが未指定または無効
 - `404`: 提案が無い / 閲覧できない
-
-### POST /api/recipes/:id/issue/create
-
-`:id` はIssue を立てるレシピのID。閲覧できるレシピなら誰でも立てられる。
-
-必要なもの: **トークン** ＋ **ボディ**。`title` のみ必須項目で、`content` は説明文。
-`status` は常に `open` で作られる。コミットは作らない。
-
-```json
-{
-  "title": "塩の量が書いてない",
-  "content": "手順 2 で入れる塩の量を教えてください"
-}
-```
-
-- `201`: 作成された Issue
-
-```json
-{
-  "ok": true,
-  "data": {
-    "id": 1,
-    "recipe_id": 1,
-    "user_id": 5,
-    "title": "塩の量が書いてない",
-    "content": "手順 2 で入れる塩の量を教えてください",
-    "status": "open",
-    "created_at": "2026-09-23T10:41:58.000Z",
-    "updated_at": "2026-09-23T10:41:58.000Z",
-    "closed_at": null
-  }
-}
-```
-
-- `400`: `title` が無い / `:id` の形が違う
-- `401`: トークンが未指定または無効
-- `404`: レシピが無い、または閲覧できない

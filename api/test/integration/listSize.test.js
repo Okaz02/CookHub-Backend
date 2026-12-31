@@ -23,9 +23,9 @@ test('一覧の大きさ', { skip }, async (t) => {
         await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other', role: 'editor' } });
         const home = await get('/recipes/home');
         const lists = [
-            home.active_recipes, home.popular_recipes, await get('/recipes/popular'), await get('/recipes/active'),
+            home.active_recipes, home.popular_recipes,
             (await get('/recipes/search?q=長い')).recipes, await get('/users/owner/recipes'), (await get('/users/owner')).original_recipes,
-            (await get('/recipes/mine', owner)).public_recipes, await get('/recipes/shared', other)
+            (await get('/recipes/mine', owner)).public_recipes, (await get('/recipes/mine', other)).shared_recipes
         ];
         for (const [index, list] of lists.entries()) {
             assert.deepEqual(list.map((item) => item.description.length), [EXCERPT], String(index));
@@ -45,10 +45,7 @@ test('一覧の大きさ', { skip }, async (t) => {
         );
         const detail = await get(`/recipes/${recipe.id}`);
         const own = await get('/users/me', owner);
-        for (const list of [
-            detail.pull_requests, await get(`/recipes/${recipe.id}/pull-requests`), await get('/recipes/pull-requests/mine', other),
-            await get('/recipes/pull-requests/received', owner), own.received_pull_requests, (await get('/users/me', other)).sent_pull_requests
-        ]) {
+        for (const list of [detail.pull_requests, own.received_pull_requests, (await get('/users/me', other)).sent_pull_requests]) {
             assert.equal(list.length, 100);
             assert.ok(list.every((item) => item.content.length === EXCERPT));
         }
@@ -62,10 +59,9 @@ test('一覧の大きさ', { skip }, async (t) => {
             'INSERT INTO recipe_pull_request_comments (pull_request_id, user_id, body) VALUES ?',
             [Array.from({ length: 250 }, (_, index) => [1, other.user_id, `c${index}`])]
         );
-        for (const thread of [(await get('/recipes/1/pull-request')).thread, await get('/recipes/1/pull-request/comments')]) {
-            const comments = thread.filter((entry) => entry.kind === 'comment').map((entry) => entry.comment.body);
-            assert.deepEqual([comments.length, comments[0], comments.at(-1)], [200, 'c50', 'c249']);
-        }
+        const { thread } = await get('/recipes/1/pull-request');
+        const comments = thread.filter((entry) => entry.kind === 'comment').map((entry) => entry.comment.body);
+        assert.deepEqual([comments.length, comments[0], comments.at(-1)], [200, 'c50', 'c249']);
     });
 
     await t.test('1人のレシピの一覧と、共有された一覧は1000件まで', async () => {
@@ -76,7 +72,7 @@ test('一覧の大きさ', { skip }, async (t) => {
         const mine = await get('/recipes/mine', other);
         assert.equal(mine.public_recipes.length + mine.private_recipes.length, 1000);
         await app.admin.query('INSERT INTO recipe_collaborators (recipe_id, user_id) SELECT recipe_id, ? FROM recipes WHERE owner_id = ?', [owner.user_id, other.user_id]);
-        assert.equal((await get('/recipes/shared', owner)).length, 1000);
+        assert.equal((await get('/recipes/mine', owner)).shared_recipes.length, 1000);
     });
 
     await t.test('フォローの一覧は1000件まで', async () => {

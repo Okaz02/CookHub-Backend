@@ -31,6 +31,18 @@ test('返事待ちの提案', { skip }, async (t) => {
         assert.deepEqual((await statusesOf(fork)).map((row) => row.status), ['closed', 'open']);
     });
 
+    await t.test('返事待ちの提案は、出した本人がアレンジを開いたときだけ返る', async () => {
+        const fork = await app.fork(proposer, target.id, { visibility: 'public' });
+        await app.save(proposer, { id: fork.id, title: 'アレンジ', servings: 7 });
+        const pendingFor = async (user) => (await app.call('GET', `/recipes/${fork.id}`, { token: user?.token })).body.data.pending_proposal;
+        assert.equal(await pendingFor(proposer), null);
+        const sent = (await send(fork)).body.data;
+        assert.deepEqual(await pendingFor(proposer), sent);
+        assert.deepEqual([await pendingFor(owner), await pendingFor(null)], [null, null]);
+        await close(sent.id);
+        assert.equal(await pendingFor(proposer), null);
+    });
+
     await t.test('同時に送っても1件だけになる', async () => {
         const fork = await changedFork(4);
         const responses = await Promise.all(Array.from({ length: 8 }, () => send(fork)));

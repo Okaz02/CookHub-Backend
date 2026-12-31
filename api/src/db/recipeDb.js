@@ -94,18 +94,6 @@ async function descendsFromPrivateRecipeOfOthers(recipeId, userId) {
     return rows.length > 0;
 }
 
-async function getRecipeDetail(recipeId) {
-    const row = await getRecipeRow(recipeId);
-    if (!row) {
-        return null;
-    }
-    const [recipeContent, commits] = await Promise.all([
-        content.readContent(pool, recipeId),
-        content.listCommits(recipeId, 1)
-    ]);
-    return { ...row, ...recipeContent, latest_commit: commits[0] || null };
-}
-
 const STARS_COUNT = '(SELECT COUNT(*) FROM recipe_stars st WHERE st.recipe_id = r.recipe_id)';
 
 async function listRecipesSelectedBy(idQuery, params) {
@@ -489,6 +477,14 @@ async function countOpenPullRequests(recipeId) {
     return Number(rows[0].open_count);
 }
 
+async function getOpenPullRequestFrom(sourceRecipeId) {
+    const [rows] = await pool.query(
+        `${PULL_REQUEST_LIST_SELECT} WHERE p.source_recipe_id = ? AND p.status = 'open' ORDER BY p.created_at DESC, p.id DESC LIMIT 1`,
+        [sourceRecipeId]
+    );
+    return rows[0] || null;
+}
+
 async function listPullRequestsByUser(userId) {
     const [rows] = await pool.query(
         `${PULL_REQUEST_LIST_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
@@ -567,15 +563,6 @@ async function closePullRequest(pullRequest) {
     );
 }
 
-async function createIssue(recipeId, userId, { title, content: body }) {
-    const [result] = await pool.query(
-        'INSERT INTO recipe_issues (recipe_id, user_id, title, content) VALUES (?, ?, ?, ?)',
-        [recipeId, userId, title, body]
-    );
-    const [rows] = await pool.query('SELECT * FROM recipe_issues WHERE id = ?', [result.insertId]);
-    return rows[0];
-}
-
 const COMMENT_SELECT = `
     SELECT c.id, c.body, c.created_at, a.user_id, a.username, a.avatar_url
     FROM recipe_pull_request_comments c
@@ -602,7 +589,6 @@ module.exports = {
     getRecipeRow,
     getRecipeIdByPublicId,
     descendsFromPrivateRecipeOfOthers,
-    getRecipeDetail,
     listPopularRecipes,
     listActiveRecipes,
     searchRecipes,
@@ -626,12 +612,12 @@ module.exports = {
     getPullRequest,
     listPullRequestsByTarget,
     countOpenPullRequests,
+    getOpenPullRequestFrom,
     listPullRequestsByUser,
     listPullRequestsReceived,
     createPullRequest,
     mergePullRequest,
     closePullRequest,
-    createIssue,
     listComments,
     createComment
 };

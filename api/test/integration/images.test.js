@@ -126,6 +126,7 @@ test('画像の URL', { skip }, async (t) => {
         await saveExternalImagesAsBefore(owner, recipe);
         await app.admin.query('UPDATE accounts SET avatar_url = ?', [EXTERNAL]);
         await app.call('POST', '/users/owner/follow', { token: other.token });
+        await app.call('POST', '/users/other/follow', { token: owner.token });
         const fork = await app.fork(other, recipe.id, { visibility: 'public' });
         await put(other, { id: fork.id, description: '提案' });
         const proposal = await app.propose(other, fork.id);
@@ -133,11 +134,10 @@ test('画像の URL', { skip }, async (t) => {
         await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other', role: 'editor' } });
         const search = `q=${encodeURIComponent('一覧の写真')}`;
         for (const [path, user] of [
-            ['/recipes/home', other], ['/recipes/popular', other], ['/recipes/active', other], [`/recipes/search?${search}`, other],
-            ['/recipes/feed', other], ['/recipes/mine', owner], ['/recipes/shared', other], ['/recipes/pull-requests/mine', other],
-            ['/recipes/pull-requests/received', owner], [`/recipes/${recipe.id}`, owner], [`/recipes/${recipe.id}/family`, owner],
-            [`/recipes/${recipe.id}/collaborators`, owner], [`/recipes/${recipe.id}/pull-requests`, owner], [`/recipes/${proposal.id}/pull-request`, owner],
-            [`/recipes/${proposal.id}/pull-request/comments`, owner], ['/users?q=owner', owner], ['/users/me', owner], ['/users/owner', other],
+            ['/recipes/home', other], [`/recipes/search?${search}`, other],
+            ['/recipes/mine', owner], ['/recipes/mine', other], [`/recipes/${recipe.id}`, owner], [`/recipes/${fork.id}`, other], [`/recipes/${recipe.id}/family`, owner],
+            [`/recipes/${recipe.id}/collaborators`, owner], [`/recipes/${proposal.id}/pull-request`, owner],
+            ['/users?q=owner', owner], ['/users/me', owner], ['/users/me', other], ['/users/owner', other],
             ['/users/owner/recipes', other], ['/users/owner/followers', owner], ['/users/other/following', owner]
         ]) {
             const { status, body } = await app.call('GET', path, { token: user.token });

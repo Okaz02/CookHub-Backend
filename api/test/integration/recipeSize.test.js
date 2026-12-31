@@ -45,4 +45,30 @@ test('レシピの行数', { skip }, async (t) => {
         assert.equal(merged.status, 409);
         assert.equal((await app.call('GET', `/recipes/${target.id}`)).body.data.steps.length, 150);
     });
+
+    await t.test('取り込みも、変わった行をまとめて書く', async () => {
+        const mergeChanging = async (count) => {
+            const target = await app.save(owner, { title: '元', tools: ['鍋', 'IH'], ingredients: ingredients(MAX_LINES), steps: steps(MAX_LINES) });
+            const fork = await app.fork(proposer, target.id, { visibility: 'public' });
+            const changed = await app.save(proposer, {
+                id: fork.id,
+                title: '元',
+                tools: ['鍋', 'フライパン'],
+                ingredients: fork.ingredients.slice(1).map((line, index) => ({ id: line.id, name: line.name, amount: index < count ? '2g' : '1g' })),
+                steps: fork.steps.slice(1).map((line, index) => ({ ...line, body: index < count ? `直した${index}` : line.body }))
+            });
+            const proposal = await app.propose(proposer, fork.id);
+            const { source_head } = (await app.call('GET', `/recipes/${proposal.id}/pull-request`, { token: owner.token })).body.data;
+            const queries = await countQueries(async () => {
+                const merged = await app.call('POST', `/recipes/${proposal.id}/pull-request/merge`, { token: owner.token, body: { expected_head: source_head } });
+                assert.equal(merged.status, 200);
+            });
+            const after = (await app.call('GET', `/recipes/${target.id}`)).body.data;
+            assert.deepEqual([after.tools, after.ingredients, after.steps], [changed.tools, changed.ingredients, changed.steps]);
+            return queries;
+        };
+        const few = await mergeChanging(1);
+        const many = await mergeChanging(MAX_LINES - 1);
+        assert.ok(many <= few, `${many} > ${few}`);
+    });
 });

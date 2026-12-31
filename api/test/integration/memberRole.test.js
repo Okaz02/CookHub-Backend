@@ -29,4 +29,17 @@ test('メンバーの追加には役割が要る', { skip }, async (t) => {
             assert.equal(removed.status, 200);
         });
     }
+
+    await t.test('メンバーの一覧に付くフォロー中の人は、オーナーにだけ返る', async () => {
+        await app.register('friend');
+        for (const user of [owner, member]) {
+            await app.call('POST', '/users/friend/follow', { token: user.token });
+        }
+        await add({ username: 'member', role: 'editor' });
+        const listFor = async (user) => (await app.call('GET', `/recipes/${recipe.id}/collaborators`, { token: user.token })).body.data;
+        const [forOwner, forMember] = [await listFor(owner), await listFor(member)];
+        assert.deepEqual(forOwner.followed_users.map((user) => user.username), ['friend']);
+        assert.deepEqual(forMember.followed_users, []);
+        assert.deepEqual(forMember.collaborators, forOwner.collaborators);
+    });
 });

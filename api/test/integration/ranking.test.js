@@ -21,18 +21,19 @@ test('ランキングと検索', { skip }, async (t) => {
         const { data } = (await app.call('GET', path, { token: user?.token })).body;
         return (data.recipes ?? data).map((recipe) => recipe.title);
     };
+    const homeTitles = async (section) => (await app.call('GET', '/recipes/home')).body.data[section].map((recipe) => recipe.title);
     const search = (query) => `/recipes/search?${new URLSearchParams(query)}`;
 
     await t.test('並び順と、非公開を除くこと', async () => {
-        assert.equal((await titles('/recipes/popular'))[0], '人気の煮物');
-        const active = await titles('/recipes/active');
+        assert.equal((await homeTitles('popular_recipes'))[0], '人気の煮物');
+        const active = await homeTitles('active_recipes');
         assert.equal(active[0], '活発な焼き物');
-        for (const list of [active, await titles('/recipes/popular')]) {
+        for (const list of [active, await homeTitles('popular_recipes')]) {
             assert.deepEqual(list.toSorted(), ['公開の派生', '人気の煮物', '活発な焼き物', '静かな煮物'].toSorted());
         }
         await app.admin.query('UPDATE recipe_events SET created_at = NOW() - INTERVAL 40 DAY');
         await app.admin.query('UPDATE recipes SET created_at = NOW() - INTERVAL 40 DAY');
-        assert.deepEqual(await titles('/recipes/active'), []);
+        assert.deepEqual(await homeTitles('active_recipes'), []);
     });
 
     await t.test('人気と活発には、1人のレシピを3件まで出す', async () => {
@@ -46,14 +47,10 @@ test('ランキングと検索', { skip }, async (t) => {
             await app.call('POST', `/recipes/${recipes[index].id}/star`, { token: fan.token });
             await app.save(many, { id: recipes[index].id, title: `多い人${index}`, servings: 2 });
         }
-        for (const path of ['/recipes/popular', '/recipes/active']) {
-            const listed = (await titles(path)).filter((title) => title.startsWith('多い人'));
-            assert.deepEqual(listed.toSorted(), ['多い人0', '多い人2', '多い人4'], path);
-            assert.ok((await titles(path)).includes(single.title), path);
-        }
-        const home = (await app.call('GET', '/recipes/home')).body.data;
-        for (const list of [home.popular_recipes, home.active_recipes]) {
-            assert.equal(list.filter((recipe) => recipe.owner.username === 'many').length, 3);
+        for (const section of ['popular_recipes', 'active_recipes']) {
+            const listed = await homeTitles(section);
+            assert.deepEqual(listed.filter((title) => title.startsWith('多い人')).toSorted(), ['多い人0', '多い人2', '多い人4'], section);
+            assert.ok(listed.includes(single.title), section);
         }
         assert.equal((await titles(search({ q: '多い人' }))).length, 5);
         assert.equal((await titles('/users/many/recipes')).length, 5);
@@ -83,11 +80,14 @@ test('ランキングと検索', { skip }, async (t) => {
         const selects = [];
         pool.query = (...args) => { selects.push(String(args[0])); return original(...args); };
         t.after(() => { pool.query = original; });
-        for (const path of ['/recipes/popular', '/recipes/active', search({ q: '一覧' })]) {
+        for (const [read, listCount] of [
+            [() => homeTitles('popular_recipes'), 2], [() => homeTitles('active_recipes'), 2], [() => titles(search({ q: '一覧' })), 1]
+        ]) {
             selects.length = 0;
-            assert.ok((await titles(path)).length >= 50);
+            assert.ok((await read()).length >= 50);
             const withColumns = selects.filter((sql) => sql.includes('AS last_change'));
-            assert.ok(withColumns.length === 1 && /WHERE r\.recipe_id IN \(\?\)\s*$/.test(withColumns[0]), path);
+            assert.equal(withColumns.length, listCount);
+            assert.ok(withColumns.every((sql) => /WHERE r\.recipe_id IN \(\?\)\s*$/.test(sql)));
         }
     });
 });

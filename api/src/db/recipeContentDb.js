@@ -369,47 +369,54 @@ function changedColumns(row, columns) {
 }
 
 async function applyLineChanges(connection, recipeId, { table, columns }, rows) {
-    for (const row of rows) {
-        if (row.diff_type === 'removed') {
-            await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id = ?`, [recipeId, row.from_line_id]);
-            continue;
-        }
-        const allColumns = ['sort_order', ...columns];
-        const changed = changedColumns(row, allColumns);
-        if (changed.length === 0) {
-            continue;
-        }
+    const removedIds = rows.filter((row) => row.diff_type === 'removed').map((row) => row.from_line_id);
+    if (removedIds.length > 0) {
+        await connection.query(`DELETE FROM ${table} WHERE recipe_id = ? AND line_id IN (?)`, [recipeId, removedIds]);
+    }
+    const allColumns = ['sort_order', ...columns];
+    // An unchanged column must keep the parent's own value, so rows are written together only when the same columns changed.
+    const rowsByAssignments = Map.groupBy(
+        rows.filter((row) => row.diff_type !== 'removed' && changedColumns(row, allColumns).length > 0),
+        (row) => changedColumns(row, allColumns).map((column) => `${column} = VALUES(${column})`).join(', ')
+    );
+    for (const [assignments, changedRows] of rowsByAssignments) {
         await connection.query(
             `INSERT INTO ${table} (recipe_id, line_id, ${allColumns.join(', ')})
-             VALUES (?, ?, ${allColumns.map(() => '?').join(', ')})
-             ON DUPLICATE KEY UPDATE ${changed.map((column) => `${column} = VALUES(${column})`).join(', ')}`,
-            [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])]
+             VALUES ?
+             ON DUPLICATE KEY UPDATE ${assignments}`,
+            [changedRows.map((row) => [recipeId, row.to_line_id, ...allColumns.map((column) => row[`to_${column}`])])]
         );
     }
 }
 
-async function applyChanges(connection, recipeId, changes) {
-    for (const row of changes.info) {
-        const changed = changedColumns(row, MERGEABLE_INFO_COLUMNS);
-        if (row.diff_type === 'removed' || changed.length === 0) {
-            continue;
-        }
+async function applyToolChanges(connection, recipeId, rows) {
+    const removedNames = rows.filter((row) => row.diff_type === 'removed').map((row) => row.from_name);
+    const addedNames = rows.filter((row) => row.diff_type === 'added').map((row) => row.to_name);
+    if (removedNames.length > 0) {
+        await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name IN (?)', [recipeId, removedNames]);
+    }
+    if (addedNames.length > 0) {
+        // A proposal made before the merge may still add a 'heat' row; it lands as a tool.
+        await connection.query(
+            'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES ?',
+            [addedNames.map((name) => [recipeId, TOOL_KIND, name])]
+        );
+    }
+}
+
+async function applyInfoChanges(connection, recipeId, [row]) {
+    const changed = row && row.diff_type !== 'removed' ? changedColumns(row, MERGEABLE_INFO_COLUMNS) : [];
+    if (changed.length > 0) {
         await connection.query(
             `UPDATE recipe_contents SET ${changed.map((column) => `${column} = ?`).join(', ')} WHERE recipe_id = ?`,
             [...changed.map((column) => row[`to_${column}`]), recipeId]
         );
     }
-    for (const row of changes.tools) {
-        if (row.diff_type === 'removed') {
-            await connection.query('DELETE FROM recipe_tools WHERE recipe_id = ? AND name = ?', [recipeId, row.from_name]);
-        } else if (row.diff_type === 'added') {
-            // A proposal made before the merge may still add a 'heat' row; it lands as a tool.
-            await connection.query(
-                'INSERT IGNORE INTO recipe_tools (recipe_id, kind, name) VALUES (?, ?, ?)',
-                [recipeId, TOOL_KIND, row.to_name]
-            );
-        }
-    }
+}
+
+async function applyChanges(connection, recipeId, changes) {
+    await applyInfoChanges(connection, recipeId, changes.info);
+    await applyToolChanges(connection, recipeId, changes.tools);
     await applyLineChanges(connection, recipeId, LINE_TABLES.ingredients, changes.ingredients);
     await applyLineChanges(connection, recipeId, LINE_TABLES.steps, changes.steps);
 }
@@ -523,8 +530,8 @@ async function mergeForkOnce({
 
 async function deleteStaleMergeBranches() {
     const [rows] = await pool.query("SELECT name FROM dolt_branches WHERE name LIKE 'merge-%'");
-    for (const { name } of rows) {
-        await pool.query("CALL DOLT_BRANCH('-D', ?)", [name]);
+    if (rows.length > 0) {
+        await pool.query("CALL DOLT_BRANCH('-D', ?)", [rows.map((row) => row.name)]);
     }
 }
 

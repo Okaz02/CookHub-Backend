@@ -26,6 +26,18 @@ const recipeRow = (overrides) => ({
     ...overrides
 });
 
+const pullRequestRow = (overrides) => ({
+    id: 7,
+    status: 'open',
+    title: '改良',
+    user_id: 10,
+    source_owner_id: 10,
+    source_public_id: RECIPE_ID,
+    target_owner_id: 99,
+    target_is_public: 1,
+    ...overrides
+});
+
 const commitRow = { commit_hash: 'abc123', message: 'm', committer: 'tanaka', email: 'tanaka@example.com', date: '2026-01-01' };
 const content = { title: '肉じゃが', description: 'old', thumbnail: null, servings: 2, tools: [], ingredients: [], steps: [] };
 
@@ -42,10 +54,11 @@ mockModule('db/recipeContentDb.js', {
 mockModule('db/recipeDb.js', {
     getRecipeIdByPublicId: async (id) => (id === RECIPE_ID ? 1 : null),
     getRecipeRow: async () => recipeRow(),
-    getRecipeDetail: async () => ({ ...recipeRow(), ...content, latest_commit: commitRow }),
     isRecipeStarred: async () => false,
     listPullRequestsByTarget: async () => [],
     countOpenPullRequests: async () => 0,
+    getOpenPullRequestFrom: async (id) => pullRequestRow({ source_recipe_id: id }),
+    listCollaborators: async () => [{ user_id: 20, username: 'sato', avatar_url: null, role: 'editor', created_at: '2026-01-01' }],
     listFamilyIds: async (id) => ({ recipeIds: [id], truncated: false }),
     listRecipesByIds: async () => [recipeRow()],
     updateRecipe: async (recipeId, userId, changes, message) => {
@@ -53,6 +66,7 @@ mockModule('db/recipeDb.js', {
         return { commit: 'h' };
     }
 });
+mockModule('db/accountDb.js', { listAccountStats: async () => new Map(), listFollowing: async (id) => [{ user_id: id + 1, username: 'suzuki', avatar_url: null, bio: null }] });
 mockModule('services/accountService.js', {
     getAccountBySession: async () => ({ user_id: 10, username: 'tanaka' })
 });
@@ -102,11 +116,10 @@ test('長すぎる分量は、読み取る前に断る', async () => {
 
 test('メンバーかどうかを permissions で返す', async (t) => {
     const recipeDb = require('../src/db/recipeDb');
-    const { getRecipeDetail, getRecipeRow } = recipeDb;
-    t.after(() => Object.assign(recipeDb, { getRecipeDetail, getRecipeRow }));
+    const { getRecipeRow } = recipeDb;
+    t.after(() => Object.assign(recipeDb, { getRecipeRow }));
     const permissionsWith = async (overrides, token = OWNER_TOKEN) => {
         recipeDb.getRecipeRow = async () => recipeRow(overrides);
-        recipeDb.getRecipeDetail = async () => ({ ...recipeRow(overrides), ...content, latest_commit: commitRow });
         return (await app.call('GET', `/recipes/${RECIPE_ID}`, { token })).body.data.permissions;
     };
     assert.deepEqual(await permissionsWith({}), { admin: true, push: true, pull: true, member: true });
@@ -118,4 +131,19 @@ test('メンバーかどうかを permissions で返す', async (t) => {
 test('手順が配列でなければ 400 で断る', async () => {
     const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', steps: 'a' } });
     assert.equal(res.status, 400);
+});
+
+test('返事待ちの提案とフォロー中の人は、レシピのオーナーにだけ返す', async (t) => {
+    const recipeDb = require('../src/db/recipeDb');
+    const { getRecipeRow } = recipeDb;
+    t.after(() => Object.assign(recipeDb, { getRecipeRow }));
+    const read = async (path) => (await app.call('GET', `/recipes/${RECIPE_ID}${path}`, { token: OWNER_TOKEN })).body.data;
+    const pending = (await read('')).pending_proposal;
+    assert.deepEqual([pending.id, pending.source_recipe_id, pending.status], [7, RECIPE_ID, 'open']);
+    assert.deepEqual((await read('/collaborators')).followed_users.map((user) => user.username), ['suzuki']);
+
+    recipeDb.getRecipeRow = async () => recipeRow({ user_id: 99, collaborator_ids: [10], editor_ids: [10] });
+    assert.equal((await read('')).pending_proposal, null);
+    const members = await read('/collaborators');
+    assert.deepEqual([members.collaborators.length, members.followed_users], [1, []]);
 });

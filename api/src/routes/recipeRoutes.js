@@ -47,16 +47,10 @@ function respond(status, handler) {
 
 router.put('/', requireAuth, recipeWriteLimit, respond(200, (req, userId) => service.saveRecipe(userId, req.body)));
 router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId)));
-router.get('/popular', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.listPopularRecipes(userId)));
-router.get('/active', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.listActiveRecipes(userId)));
 router.get('/search', optionalAuth, recipeSearchLimit, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
 router.get('/setup-tags', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listSetupTags(req.query)));
 router.get('/ingredients', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listIngredients(req.query)));
-router.get('/feed', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listFeed(userId)));
 router.get('/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listMyRecipes(userId)));
-router.get('/shared', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listSharedRecipes(userId)));
-router.get('/pull-requests/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listPullRequestsByCurrentUser(userId)));
-router.get('/pull-requests/received', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listPullRequestsReceived(userId)));
 
 router.get('/:id', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId)));
 router.get('/:id/edit', requireAuth, recipeListLimit, byId, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
@@ -83,17 +77,11 @@ router.delete('/:id/collaborators/:userId', requireAuth, byCollaborator, respond
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));
 
-router.get('/:id/port', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.previewCheckedPort(req.params.id, req.query, userId)));
 router.post('/:id/fork', requireAuth, recipeWriteLimit, byId, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
-router.post('/:id/issue/create', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.createCheckedIssue(userId, req.params.id, req.body)));
 
-router.get('/:id/pull-requests', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.listCheckedPullRequests(req.params.id, userId)));
 router.post('/:id/pull-request/create', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
 router.get('/:id/pull-request', optionalAuth, recipeReadLimit, byPullRequest, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));
 router.post('/:id/pull-request/merge', requireAuth, recipeWriteLimit, byPullRequest, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
-router.get('/:id/pull-request/comments', optionalAuth, recipeReadLimit, byPullRequest, respond(200, (req, userId) => (
-    service.listCheckedComments(req.params.id, userId)
-)));
 router.post('/:id/pull-request/comments', requireAuth, recipePostLimit, byPullRequest, respond(201, (req, userId) => (
     service.createCheckedComment(userId, req.params.id, req.body)
 )));

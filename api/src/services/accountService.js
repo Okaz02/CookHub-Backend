@@ -106,19 +106,8 @@ async function requireAccount(username) {
     return account;
 }
 
-async function getProfile(username, viewerId = null) {
-    const account = await requireAccount(username);
-    const stats = await getAccountStats(account.user_id, viewerId);
-    return {
-        ok: true,
-        data: {
-            user_id: account.user_id,
-            username: account.username,
-            avatar_url: account.avatar_url,
-            bio: account.bio,
-            ...stats
-        }
-    };
+async function describeProfile({ user_id, username, avatar_url, bio }, viewerId) {
+    return { user_id, username, avatar_url, bio, ...await getAccountStats(user_id, viewerId) };
 }
 
 async function updateProfile(userId, payload) {
@@ -180,7 +169,8 @@ module.exports = {
     editKitchen,
     removeKitchen,
     searchUsers,
-    getProfile,
+    requireAccount,
+    describeProfile,
     listConnections,
     updateProfile,
     followAccount,

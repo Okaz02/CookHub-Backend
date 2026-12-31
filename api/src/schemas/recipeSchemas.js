@@ -135,17 +135,6 @@ const forkSchema = v.object({
     grams: v.optional(v.boolean(), false)
 });
 
-const portQuerySchema = v.object({
-    servings: servings(),
-    grams: v.optional(
-        v.pipe(
-            v.union([v.picklist(['true', 'false', '1', '0']), v.boolean()]),
-            v.transform((value) => value === true || value === 'true' || value === '1')
-        ),
-        false
-    )
-});
-
 const csv = () => v.optional(
     v.pipe(
         v.string(),
@@ -207,11 +196,6 @@ const pullRequestSchema = v.object({
     content: optionalText()
 });
 
-const issueSchema = v.object({
-    title: requiredText(255),
-    content: optionalText()
-});
-
 const commentSchema = v.object({
     body: requiredText(2000)
 });
@@ -266,13 +250,11 @@ module.exports = {
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
-    portQuerySchema,
     searchQuerySchema,
     suggestionQuerySchema,
     userSearchSchema,
     ownerRecipesQuerySchema,
     pullRequestSchema,
-    issueSchema,
     commentSchema,
     collaboratorSchema,
     collaboratorRoleSchema,
