@@ -263,7 +263,7 @@ UPLOAD_ACCOUNT_BYTES=2147483648   # 任意。1人が保存できる画像の合�
 # パスワード再設定のメールは送られない
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587                # 任意 (デフォルト: 587)。465 なら最初から TLS でつなぐ
-SMTP_USER=xxxxx              # 任意。認証の要らないサーバーなら書かない
+SMTP_USER=xxxxx              # 任意。認証の要らないサーバーなら書かない。書いたときは、TLS でつなげないサーバーには送らない
 SMTP_PASSWORD=xxxxx
 MAIL_FROM="CookHub <no-reply@example.com>"
 ```
