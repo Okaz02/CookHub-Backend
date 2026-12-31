@@ -1,8 +1,10 @@
 const { pool, retryLostWrites, databaseName } = require('./pool');
 const { commitInTransaction } = require('../clients/doltClient');
 const { httpError } = require('../utils/httpError');
+const { concurrencyGate } = require('../utils/concurrencyGate');
 
 const LOCK_WAIT_SECONDS = 10;
+const enterRecipe = concurrencyGate({ total: 5, perKey: 1, waitingPerKey: 20 });
 
 async function lockRecipe(connection, recipeId) {
     const [rows] = await connection.query(
@@ -14,23 +16,34 @@ async function lockRecipe(connection, recipeId) {
     }
 }
 
-async function withRecipeLocked(recipeId, work) {
+async function withConnection(work) {
     const connection = await pool.getConnection();
     try {
-        if (recipeId !== null) {
-            await lockRecipe(connection, recipeId);
-        }
         return await work(connection);
     } finally {
-        if (recipeId !== null) {
-            await connection.query('SELECT RELEASE_ALL_LOCKS()').catch(() => connection.destroy());
-        }
         connection.release();
     }
 }
 
+async function withRecipeLocked(recipeId, work) {
+    const leaveRecipe = await enterRecipe(recipeId);
+    try {
+        return await withConnection(async (connection) => {
+            try {
+                await lockRecipe(connection, recipeId);
+                return await work(connection);
+            } finally {
+                await connection.query('SELECT RELEASE_ALL_LOCKS()').catch(() => connection.destroy());
+            }
+        });
+    } finally {
+        leaveRecipe();
+    }
+}
+
 async function withTransaction(work, lockedRecipeId = null) {
-    return withRecipeLocked(lockedRecipeId, (connection) => retryLostWrites(async () => {
+    const withOwnConnection = lockedRecipeId === null ? withConnection : (run) => withRecipeLocked(lockedRecipeId, run);
+    return withOwnConnection((connection) => retryLostWrites(async () => {
         try {
             await connection.beginTransaction();
             const result = await work(connection);

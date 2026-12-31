@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { setTimeout } = require('node:timers/promises');
 const { skip, startIntegrationApp } = require('./helpers');
 
 test('同時の書き込み', { skip }, async (t) => {
@@ -40,6 +41,19 @@ test('同時の書き込み', { skip }, async (t) => {
 
         const { expected_head } = await startEditing(owner);
         assert.equal((await app.putRecipe(owner, { ...lateSave, expected_head })).status, 200);
+    });
+
+    await t.test('1つのレシピの保存が詰まっても、ほかの人は待たされない', async () => {
+        const recipe = await app.save(owner, { title: '人気' });
+        const [[{ recipe_id: recipeId }]] = await app.admin.query('SELECT recipe_id FROM recipes WHERE public_id = ?', [recipe.id]);
+        const lockName = `${process.env.DOLT_DATABASE}.recipe.${recipeId}`;
+        await app.admin.query('SELECT GET_LOCK(?, 0)', [lockName]);
+        const saves = Array.from({ length: 15 }, (_, i) => app.putRecipe(owner, { id: recipe.id, title: `人気${i}` }));
+        await setTimeout(500);
+        const answered = await Promise.race([detailOf(recipe.id).then(() => true), setTimeout(3000, false)]);
+        await app.admin.query('SELECT RELEASE_LOCK(?)', [lockName]);
+        assert.equal(answered, true);
+        assert.deepEqual([...new Set((await Promise.all(saves)).map(({ status }) => status))], [200]);
     });
 
     await t.test('違う値を同時に書いても、500 にならない', async () => {

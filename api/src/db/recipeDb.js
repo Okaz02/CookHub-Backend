@@ -624,7 +624,7 @@ async function createPullRequest(sourceRecipeId, targetRecipeId, userId, { title
             [sourceRecipeId, targetRecipeId, userId, title, body]
         );
         return result.insertId;
-    }, [sourceRecipeId]);
+    }, sourceRecipeId);
     return getPullRequest(pullRequestId);
 }
 
@@ -667,7 +667,7 @@ async function mergePullRequest(pullRequest, expectedHead, mergerId, message, fe
 async function closePullRequest(pullRequest) {
     return withTransaction(
         (connection) => finishPullRequest(connection, pullRequest.id, 'closed'),
-        [pullRequest.target_recipe_id]
+        pullRequest.target_recipe_id
     );
 }
 
