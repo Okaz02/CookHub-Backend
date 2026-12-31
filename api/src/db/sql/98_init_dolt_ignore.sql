@@ -13,6 +13,8 @@ REPLACE INTO dolt_ignore (pattern, ignored) VALUES
     ('recipes', true),
     ('recipe_collaborators', true),
     ('recipe_stars', true),
+    ('recipe_views', true),
+    ('local_recipes', true),
     ('recipe_pull_requests', true),
     ('recipe_issues', true),
     ('recipe_pull_request_comments', true),

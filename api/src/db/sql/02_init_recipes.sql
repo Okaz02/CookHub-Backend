@@ -39,6 +39,23 @@ CREATE TABLE recipe_stars (
     KEY idx_recipe_stars_user_id (user_id)
 );
 
+CREATE TABLE recipe_views (
+    user_id        INT       NOT NULL,
+    recipe_id      INT       NOT NULL,
+    last_viewed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, recipe_id),
+    KEY idx_recipe_views_recipe_id (recipe_id)
+);
+
+CREATE TABLE local_recipes (
+    recipe_id  INT          NOT NULL,
+    prefecture VARCHAR(10)  NOT NULL,
+    source_url VARCHAR(255) NOT NULL,
+    PRIMARY KEY (recipe_id),
+    UNIQUE KEY uq_local_recipes_source_url (source_url),
+    KEY idx_local_recipes_prefecture (prefecture)
+);
+
 CREATE TABLE recipe_pull_requests (
     id                 INT                                NOT NULL AUTO_INCREMENT,
     target_recipe_id   INT                                NOT NULL,
