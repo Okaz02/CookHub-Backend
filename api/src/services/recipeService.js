@@ -67,7 +67,7 @@ function toPermissions(row, viewerId) {
 }
 
 // Recipes the viewer cannot see answer 404, so private recipes look the same as missing ones.
-async function requireVisibleRow(recipeId, viewerId) {
+async function requireViewable(recipeId, viewerId) {
     const row = await recipeDb.getRecipeRow(recipeId);
     if (!row || !toPermissions(row, viewerId).pull) {
         throw httpError(404, 'レシピが見つかりません');
@@ -144,14 +144,13 @@ function toVariant(row, setup, parentRow, parentSetup) {
 }
 
 async function requireRecipe(recipeId, viewerId, permission, action) {
-    const row = await requireVisibleRow(recipeId, viewerId);
+    const row = await requireViewable(recipeId, viewerId);
     if (!toPermissions(row, viewerId)[permission]) {
-        throw httpError(403, `このレシピを${action}する権限がありません`);
+        throw httpError(403, `このレシピ${action}権限がありません`);
     }
     return row;
 }
 
-const requireViewable = (recipeId, viewerId) => requireRecipe(recipeId, viewerId, 'pull', '閲覧');
 const requireEditable = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'push', action);
 const requireMember = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'member', action);
 const requireAdmin = (recipeId, userId, action) => requireRecipe(recipeId, userId, 'admin', action);
@@ -289,7 +288,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null, query = {}) {
 }
 
 async function getCheckedEditableRecipe(recipeId, userId) {
-    const existing = await requireEditable(recipeId, userId, '編集');
+    const existing = await requireEditable(recipeId, userId, 'を編集する');
     const content = await recipeContentDb.readContent(pool, recipeId);
     return {
         ok: true,
@@ -403,7 +402,7 @@ async function withoutStoredExternalImages(recipeId, payload) {
 }
 
 async function updateCheckedRecipe(userId, recipeId, input, changeNote) {
-    const existing = await requireEditable(recipeId, userId, '編集');
+    const existing = await requireEditable(recipeId, userId, 'を編集する');
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
     }
@@ -416,7 +415,7 @@ async function updateCheckedRecipe(userId, recipeId, input, changeNote) {
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
-    const existing = await requireEditable(recipeId, userId, '復元');
+    const existing = await requireEditable(recipeId, userId, 'を復元する');
     const { commit_message } = v.parse(commitMessageSchema, payload ?? {});
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
@@ -434,7 +433,7 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
 }
 
 async function deleteCheckedRecipe(userId, recipeId) {
-    const existing = await requireAdmin(recipeId, userId, '削除');
+    const existing = await requireAdmin(recipeId, userId, 'を削除する');
     const { commit } = await recipeDb.deleteRecipe(recipeId, userId, `レシピを削除: ${existing.title}`);
     return { ok: true, commit, data: { id: existing.public_id } };
 }
@@ -654,7 +653,7 @@ function toCollaborator(row) {
 // Members are listed only to members, even for public recipes.
 // The owner also gets the people they follow, to pick new members from.
 async function listCheckedCollaborators(recipeId, viewerId = null) {
-    const recipe = await requireMember(recipeId, viewerId, 'メンバーを閲覧');
+    const recipe = await requireMember(recipeId, viewerId, 'のメンバーを見る');
     const [rows, followedUsers] = await Promise.all([
         recipeDb.listCollaborators(recipeId),
         toPermissions(recipe, viewerId).admin
@@ -665,7 +664,7 @@ async function listCheckedCollaborators(recipeId, viewerId = null) {
 }
 
 async function addCheckedCollaborator(userId, recipeId, payload = {}) {
-    const recipe = await requireAdmin(recipeId, userId, 'メンバーを追加');
+    const recipe = await requireAdmin(recipeId, userId, 'のメンバーを追加する');
     const { username, role } = v.parse(collaboratorSchema, payload ?? {});
 
     const account = await accountDb.getAccountByUsername(username);
@@ -691,7 +690,7 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
 }
 
 async function setCheckedCollaboratorRole(userId, recipeId, collaboratorId, payload = {}) {
-    await requireAdmin(recipeId, userId, 'メンバーを変更');
+    await requireAdmin(recipeId, userId, 'のメンバーを変更する');
     const { role } = v.parse(collaboratorRoleSchema, payload ?? {});
     if (!await recipeDb.setCollaboratorRole(recipeId, collaboratorId, role)) {
         throw httpError(404, 'メンバーが見つかりません');
@@ -701,7 +700,7 @@ async function setCheckedCollaboratorRole(userId, recipeId, collaboratorId, payl
 
 // The owner can remove anyone; members can remove themselves.
 async function removeCheckedCollaborator(userId, recipeId, collaboratorId) {
-    const recipe = await requireMember(recipeId, userId, 'メンバーを変更');
+    const recipe = await requireMember(recipeId, userId, 'のメンバーを変更する');
     if (recipe.user_id !== userId && collaboratorId !== userId) {
         throw httpError(403, '他のメンバーを外せるのはオーナーだけです');
     }
@@ -841,7 +840,7 @@ function readProposedChanges(source, target, head) {
 }
 
 async function createCheckedPullRequest(userId, recipeId, payload = {}) {
-    const source = await requireAdmin(recipeId, userId, '提案');
+    const source = await requireAdmin(recipeId, userId, 'を提案する');
     if (!source.parent_recipe_id) {
         throw httpError(400, 'アレンジではないレシピは提案できません');
     }
@@ -939,7 +938,7 @@ async function createCheckedComment(userId, prId, payload = {}) {
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     const { commit_message, expected_head } = v.parse(mergeSchema, payload ?? {});
     const { pullRequest } = await requireViewablePullRequest(prId, userId);
-    await requireAdmin(pullRequest.target_recipe_id, userId, 'マージ');
+    await requireAdmin(pullRequest.target_recipe_id, userId, 'に提案を取り込む');
     if (pullRequest.status !== 'open') {
         throw httpError(409, 'このプルリクエストは既に対応済みです');
     }

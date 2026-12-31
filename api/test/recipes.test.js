@@ -163,6 +163,19 @@ test('メンバーかどうかを permissions で返す', async (t) => {
     assert.deepEqual(await permissionsWith({ user_id: 99 }, null), { admin: false, push: false, pull: true, member: false });
 });
 
+test('権限が無いときは、何ができないのかをそのまま読める文で返す', async (t) => {
+    const recipeDb = require('../src/db/recipeDb');
+    const { getRecipeRow } = recipeDb;
+    t.after(() => Object.assign(recipeDb, { getRecipeRow }));
+    recipeDb.getRecipeRow = async () => recipeRow({ user_id: 99 });
+    const refusedActions = { 'GET /edit': 'を編集する', 'DELETE ': 'を削除する', 'GET /collaborators': 'のメンバーを見る', 'POST /collaborators': 'のメンバーを追加する' };
+    for (const [request, action] of Object.entries(refusedActions)) {
+        const [method, path] = request.split(' ');
+        const { status, body } = await app.call(method, `/recipes/${RECIPE_ID}${path}`, { token: OWNER_TOKEN });
+        assert.deepEqual([status, body.error], [403, `このレシピ${action}権限がありません`]);
+    }
+});
+
 test('手順が配列でなければ 400 で断る', async () => {
     const res = await app.call('PUT', '/recipes', { token: OWNER_TOKEN, body: { id: RECIPE_ID, title: '肉じゃが', commit_message: '保存', steps: 'a' } });
     assert.equal(res.status, 400);
