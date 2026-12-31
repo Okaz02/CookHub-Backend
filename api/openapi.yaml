@@ -1457,7 +1457,7 @@ components:
 
     EditableRecipe:
       type: object
-      required: [id, title, description, thumbnail, servings, tools, ingredients, steps, visibility, commit_message]
+      required: [id, title, description, thumbnail, servings, tools, ingredients, steps, visibility, commit_message, expected_head]
       properties:
         id: { type: string }
         title: { type: string }
@@ -1480,6 +1480,7 @@ components:
           description: オーナー以外には null
           oneOf: [{ $ref: '#/components/schemas/Visibility' }, { type: 'null' }]
         commit_message: { type: string }
+        expected_head: { type: [string, 'null'], description: 今の中身のコミット。そのまま保存に送る }
 
     RecipeToSave:
       type: object
@@ -1516,6 +1517,10 @@ components:
           description: 変えられるのはオーナーだけ。null は今のまま
           oneOf: [{ $ref: '#/components/schemas/Visibility' }, { type: 'null' }]
         commit_message: { type: string, minLength: 1, maxLength: 255 }
+        expected_head:
+          type: [string, 'null']
+          maxLength: 64
+          description: 編集を始めたときのコミット。そのあとに変更されていれば 409 で断る。null か省略なら確かめない
 
     Collaborator:
       allOf:

@@ -115,7 +115,7 @@ const editableAmountsSchema = v.looseObject({
     ))
 });
 
-const changeNoteSchema = v.object({ commit_message: requiredText(255) });
+const saveSchema = v.object({ commit_message: requiredText(255), expected_head: optionalText(64) });
 
 const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
 
@@ -273,7 +273,7 @@ module.exports = {
     MAX_TOOLS,
     editableAmountsSchema,
     savedRecipeIdSchema,
-    changeNoteSchema,
+    saveSchema,
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,

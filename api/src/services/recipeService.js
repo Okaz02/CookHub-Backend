@@ -13,7 +13,7 @@ const {
     MAX_TOOLS,
     editableAmountsSchema,
     savedRecipeIdSchema,
-    changeNoteSchema,
+    saveSchema,
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
@@ -290,6 +290,7 @@ async function getCheckedRecipeDetail(recipeId, viewerId = null, query = {}) {
 
 async function getCheckedEditableRecipe(recipeId, userId) {
     const existing = await requireEditable(recipeId, userId, 'を編集する');
+    const head = await recipeDb.readHead(pool, recipeId);
     const content = await recipeContentDb.readContent(pool, recipeId);
     return {
         ok: true,
@@ -308,7 +309,8 @@ async function getCheckedEditableRecipe(recipeId, userId) {
             })),
             steps: content.steps,
             visibility: existing.user_id === userId ? existing.visibility : null,
-            commit_message: ''
+            commit_message: '',
+            expected_head: head
         }
     };
 }
@@ -328,7 +330,7 @@ function fromEditable(editable) {
 async function saveRecipe(userId, payload = {}) {
     const { id, ...editable } = payload ?? {};
     const publicId = v.parse(savedRecipeIdSchema, id);
-    const { commit_message: changeNote } = v.parse(changeNoteSchema, editable);
+    const { commit_message: changeNote, expected_head: expectedHead } = v.parse(saveSchema, editable);
     if (publicId === null) {
         return createRecipe(userId, fromEditable(editable), changeNote);
     }
@@ -336,7 +338,7 @@ async function saveRecipe(userId, payload = {}) {
     if (recipeId == null) {
         throw httpError(404, 'レシピが見つかりません');
     }
-    return updateCheckedRecipe(userId, recipeId, fromEditable(editable), changeNote);
+    return updateCheckedRecipe(userId, recipeId, fromEditable(editable), { changeNote, expectedHead });
 }
 
 async function requireRoomForRecipe(ownerId) {
@@ -377,7 +379,7 @@ async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     return { ok: true, commit, data: await getSavedRecipe(forkId, userId) };
 }
 
-async function applyUpdate(userId, recipeId, existing, payload, { message, feedNote, eventKind }) {
+async function applyUpdate(userId, recipeId, existing, payload, event) {
     const recipe = v.parse(updateRecipeSchema, {
         title: existing.title,
         description: existing.description,
@@ -386,7 +388,7 @@ async function applyUpdate(userId, recipeId, existing, payload, { message, feedN
         ...payload
     });
     const changes = Object.fromEntries(Object.entries(recipe).filter(([key, value]) => value !== existing[key]));
-    const { commit } = await recipeDb.updateRecipe(recipeId, userId, changes, message, eventKind, feedNote);
+    const { commit } = await recipeDb.updateRecipe(recipeId, userId, changes, event);
     await setupTagDb.registerSetupTags(recipe);
     return { ok: true, commit, data: await getSavedRecipe(recipeId, userId) };
 }
@@ -402,7 +404,7 @@ async function withoutStoredExternalImages(recipeId, payload) {
     };
 }
 
-async function updateCheckedRecipe(userId, recipeId, input, changeNote) {
+async function updateCheckedRecipe(userId, recipeId, input, { changeNote, expectedHead }) {
     const existing = await requireEditable(recipeId, userId, 'を編集する');
     if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.user_id !== userId) {
         throw httpError(403, '公開・非公開の切り替えはオーナーだけができます');
@@ -412,7 +414,7 @@ async function updateCheckedRecipe(userId, recipeId, input, changeNote) {
         throw httpError(403, '元のレシピが非公開のあいだは公開にできません');
     }
     const kept = await withoutStoredExternalImages(recipeId, input);
-    return applyUpdate(userId, recipeId, existing, kept, { message: changeNote, feedNote: changeNote, eventKind: 'update' });
+    return applyUpdate(userId, recipeId, existing, kept, { message: changeNote, feedNote: changeNote, eventKind: 'update', expectedHead });
 }
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {

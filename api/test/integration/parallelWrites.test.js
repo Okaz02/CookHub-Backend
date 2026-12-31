@@ -22,6 +22,26 @@ test('同時の書き込み', { skip }, async (t) => {
         }
     });
 
+    await t.test('編集を始めたあとにほかの人が保存していれば、上書きせずに断る', async () => {
+        const friend = await app.register('friend');
+        const recipe = await app.save(owner, { title: '煮物', ingredients: [{ name: '塩', amount: '10g' }] });
+        await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'friend', role: 'editor' } });
+        const startEditing = async (user) => (await app.call('GET', `/recipes/${recipe.id}/edit`, { token: user.token })).body.data;
+        const [ownDraft, friendDraft] = [await startEditing(owner), await startEditing(friend)];
+
+        const [salt] = friendDraft.ingredients;
+        const saved = await app.putRecipe(friend, { ...friendDraft, ingredients: [{ ...salt, amount: '5g' }], commit_message: '塩を減らす' });
+        assert.equal(saved.status, 200);
+        const lateSave = { ...ownDraft, title: '祖母の煮物', commit_message: '題名を直す' };
+        const { status, body } = await app.putRecipe(owner, lateSave);
+        assert.deepEqual([status, body.error], [409, 'このレシピは、開いたあとに変更されています。最新の内容を確かめてから、もう一度保存してください']);
+        const kept = await detailOf(recipe.id);
+        assert.deepEqual([kept.title, kept.ingredients[0].amount], ['煮物', 5]);
+
+        const { expected_head } = await startEditing(owner);
+        assert.equal((await app.putRecipe(owner, { ...lateSave, expected_head })).status, 200);
+    });
+
     await t.test('違う値を同時に書いても、500 にならない', async () => {
         const recipe = await app.save(owner, { title: 't', steps: [{ body: 's' }] });
         const together = async (count, request) => (await Promise.all(Array.from({ length: count }, (_, i) => request(i)))).map(({ status }) => status);

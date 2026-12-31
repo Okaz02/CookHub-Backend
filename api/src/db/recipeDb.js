@@ -415,8 +415,19 @@ function requireAffected(result) {
     }
 }
 
-async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, message, eventKind, feedNote) {
+async function readHead(executor, recipeId) {
+    const [rows] = await executor.query(
+        'SELECT commit_hash FROM recipe_events WHERE recipe_id = ? AND commit_hash IS NOT NULL ORDER BY id DESC LIMIT 1',
+        [recipeId]
+    );
+    return rows[0]?.commit_hash ?? null;
+}
+
+async function updateRecipe(recipeId, actorId, { visibility, ...recipeContent }, { message, eventKind, feedNote, expectedHead = null }) {
     const { commit } = await withVersionedTransaction(actorId, message, async (connection) => {
+        if (expectedHead !== null && await readHead(connection, recipeId) !== expectedHead) {
+            throw httpError(409, 'このレシピは、開いたあとに変更されています。最新の内容を確かめてから、もう一度保存してください');
+        }
         const [result] = await connection.query(
             'UPDATE recipes SET visibility = COALESCE(?, visibility), updated_at = NOW() WHERE recipe_id = ?',
             [visibility ?? null, recipeId]
@@ -703,6 +714,7 @@ module.exports = {
     countRecipesByOwner,
     createRecipe,
     forkRecipe,
+    readHead,
     updateRecipe,
     deleteRecipe,
     listCollaborators,

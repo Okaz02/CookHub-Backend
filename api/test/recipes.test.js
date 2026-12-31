@@ -78,7 +78,7 @@ mockModule('db/recipeDb.js', {
     listFamilyIds: async (id) => ({ recipeIds: [id], truncated: false }),
     listFamilyMembers: async () => [{ recipe_id: 1, public_id: RECIPE_ID, parent_recipe_id: null, servings: 2, stars_count: 0, is_visible: 1 }],
     listRecipesByIds: async (ids) => ids.map(() => recipeRow()),
-    updateRecipe: async (recipeId, userId, changes, message) => {
+    updateRecipe: async (recipeId, userId, changes, { message }) => {
         state.updates.push({ changes, message });
         return { commit: 'h' };
     }
