@@ -8,6 +8,10 @@ const { httpError } = require('../utils/httpError');
 
 const MAX_PIXELS = 50_000_000;
 const ENCODE_TIMEOUT_SECONDS = 60;
+const USES = {
+    icon: { longestSide: 256, namePrefix: 'icon-' },
+    photo: { longestSide: 1600, namePrefix: '' }
+};
 const enterEncoding = concurrencyGate({ total: 2, perKey: 1, waitingPerKey: 4 });
 
 // Detect the format from magic bytes; the client-supplied Content-Type is not trusted.
@@ -18,7 +22,7 @@ const FORMATS = [
     { ext: 'webp', type: 'image/webp', matches: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP', encode: (image) => image.webp({ quality: 90 }) }
 ];
 
-async function encodeWithoutMetadata(body, format) {
+async function encodeWithoutMetadata(body, format, longestSide) {
     const unreadable = () => { throw httpError(400, '画像を読み込めませんでした'); };
     const image = sharp(body, { animated: true, failOn: 'error', limitInputPixels: false });
     const { width, height, pages = 1 } = await image.metadata().catch(unreadable);
@@ -26,10 +30,15 @@ async function encodeWithoutMetadata(body, format) {
         throw httpError(413, '画像が大きすぎます。縦横を小さくしてからもう一度お試しください');
     }
     const upright = pages > 1 ? image : image.autoOrient();
-    return format.encode(upright).timeout({ seconds: ENCODE_TIMEOUT_SECONDS }).toBuffer().catch(unreadable);
+    const shrunk = upright.resize({ width: longestSide, height: longestSide, fit: 'inside', withoutEnlargement: true });
+    return format.encode(shrunk).timeout({ seconds: ENCODE_TIMEOUT_SECONDS }).toBuffer().catch(unreadable);
 }
 
-async function uploadImage(userId, body) {
+async function uploadImage(userId, body, use = 'photo') {
+    if (!Object.hasOwn(USES, use)) {
+        throw httpError(400, 'use には icon か photo を指定してください');
+    }
+    const { longestSide, namePrefix } = USES[use];
     if (!Buffer.isBuffer(body) || body.length === 0) {
         throw httpError(400, '画像が送られていません');
     }
@@ -38,10 +47,10 @@ async function uploadImage(userId, body) {
         throw httpError(415, 'JPEG / PNG / GIF / WebP の画像を選んでください');
     }
     const leave = await enterEncoding(userId);
-    const image = await encodeWithoutMetadata(body, format).finally(leave);
+    const image = await encodeWithoutMetadata(body, format, longestSide).finally(leave);
 
     const yearAndMonth = new Date().toISOString().slice(0, 7).replace('-', '');
-    const key = `images/${yearAndMonth}/${crypto.randomUUID()}.${format.ext}`;
+    const key = `images/${yearAndMonth}/${namePrefix}${crypto.randomUUID()}.${format.ext}`;
     await insertUpload(key, userId, image.length);
     try {
         if (await sumUploadedBytes(userId) > config.uploadAccountBytes) {

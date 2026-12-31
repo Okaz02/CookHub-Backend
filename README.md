@@ -521,7 +521,7 @@ IPv6 は /64 を1つのIPとして数える。
 ### PATCH /api/users/me
 
 必要なもの: **トークン** ＋ **ボディ** `{ "avatar_url": "https://...", "bio": "煮物が好き" }`。送った項目だけを書き換える。
-`avatar_url` は `POST /api/uploads/images` が返したURLか `null`。空文字は `null` として扱い、アイコンを外す。
+`avatar_url` は `POST /api/uploads/images?use=icon` が返したURLか `null`。空文字は `null` として扱い、アイコンを外す。
 `bio` は自己紹介で、300文字までか `null`。
 
 - `200`: `{ "ok": true, "data": <アカウント情報> }`
@@ -619,10 +619,11 @@ Dolt にはコミットしない（`dolt_ignore`）。
 返ったURLをレシピの `thumbnail` / `steps[].image_url` やアイコンの `avatar_url` に使う。
 
 保存する前に `sharp` で作り直し、撮影場所・機種・日時などの付いた情報（EXIF・XMP・IPTC・ICC）を消す。写真の向きは画素に反映し、
-動く GIF / WebP は動くまま残す（動く PNG は最初の1枚だけになる）。作り直しは全体で同時に2枚まで。
+動く GIF / WebP は動くまま残す（動く PNG は最初の1枚だけになる）。縦横は1600に収まるように縮め、
+`?use=icon` を付けるとアイコン用に256に収める（小さい画像は大きくしない）。`avatar_url` には `?use=icon` で送った画像だけを設定できる。作り直しは全体で同時に2枚まで。
 
 - `201`: `{ "ok": true, "data": { "url": "https://img.example.com/images/202612/....png" } }`
-- `400`: ボディが空 / 画像として読めない
+- `400`: ボディが空 / 画像として読めない / `use` が `icon` でも `photo` でもない
 - `409`: 1人が保存できる合計を超えた
 - `413`: `UPLOAD_MAX_BYTES` を超えた / 5000万画素を超えた（動く画像は全コマの合計）
 - `415`: 対応していない形式

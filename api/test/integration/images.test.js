@@ -43,7 +43,9 @@ test('画像の URL', { skip }, async (t) => {
         const saved = await put(owner, { thumbnail: image, steps: [{ body: '切る', image_url: image }] });
         assert.deepEqual([saved.status, saved.body.data.thumbnail, saved.body.data.steps[0].image_url], [200, image, image]);
         const avatar = (url) => app.call('PATCH', '/users/me', { token: owner.token, body: { avatar_url: url } });
-        assert.equal((await avatar(image)).status, 200);
+        const asIcon = (url) => url.replace('/images/202612/', '/images/202612/icon-');
+        assert.equal((await avatar(asIcon(image))).status, 200);
+        assert.equal((await avatar(image)).status, 400);
         for (const url of [
             EXTERNAL,
             image.replace('images.test', 'images.test.evil.example'),
@@ -53,7 +55,7 @@ test('画像の URL', { skip }, async (t) => {
             image.replace('.jpg', '.svg'),
             `https://user@images.test/cookhub/images/1/${crypto.randomUUID()}.jpg`
         ]) {
-            const statuses = [await put(owner, { thumbnail: url }), await put(owner, { steps: [{ body: 'a', image_url: url }] }), await avatar(url)].map(({ status }) => status);
+            const statuses = [await put(owner, { thumbnail: url }), await put(owner, { steps: [{ body: 'a', image_url: url }] }), await avatar(asIcon(url))].map(({ status }) => status);
             assert.deepEqual(statuses, [400, 400, 400], url);
         }
         assert.equal((await avatar(null)).status, 200);

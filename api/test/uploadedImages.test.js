@@ -24,11 +24,11 @@ let app;
 test.before(async () => { app = await startApp(); });
 test.after(() => app.close());
 
-async function upload(body) {
-    const response = await fetch(`${app.url}/uploads/images`, {
+async function upload(body, query = '') {
+    const response = await fetch(`${app.url}/uploads/images${query}`, {
         method: 'POST', headers: { Authorization: `Bearer ${'a'.repeat(40)}` }, body
     });
-    return { status: response.status, body: await response.json(), stored: stored.at(-1)?.body };
+    return { status: response.status, body: await response.json(), stored: stored.at(-1)?.body, key: stored.at(-1)?.key };
 }
 
 const RED = { r: 230, g: 20, b: 20 };
@@ -120,6 +120,19 @@ test('画素数が多すぎる画像は断り、そのあとも画像を受け�
 test('スマートフォンの4800万画素の写真は保存できる', async () => {
     const image = await sharp({ create: { width: 8064, height: 6048, channels: 3, background: BLUE } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
     assert.equal((await upload(image)).status, 201);
+});
+
+test('料理の写真は1600、アイコンは256に収まるように縮め、小さい写真は大きくしない', async () => {
+    const sizeAfterUpload = async (image, query) => {
+        const { width, height } = await sharp((await upload(image, query)).stored).metadata();
+        return [width, height];
+    };
+    const photo = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: BLUE } }).jpeg().toBuffer();
+    assert.deepEqual(await sizeAfterUpload(photo), [1600, 800]);
+    assert.deepEqual(await sizeAfterUpload(photo, '?use=icon'), [256, 128]);
+    assert.deepEqual(await sizeAfterUpload(await redLeftBlueRight().jpeg().toBuffer(), '?use=icon'), [40, 20]);
+    assert.match((await upload(photo, '?use=icon')).key, /^images\/\d{6}\/icon-/);
+    assert.equal((await upload(photo, '?use=toString')).status, 400);
 });
 
 test('画像として読めないファイルは断る', async () => {
