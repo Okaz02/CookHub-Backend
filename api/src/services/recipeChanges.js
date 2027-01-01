@@ -1,14 +1,12 @@
 // Turns Dolt diff rows (from_xxx / to_xxx columns side by side) into the sections and fields a screen shows.
 // Only sections with changes are returned, and in each row only the fields that matter:
 // for "modified" the ones whose value changed, for "added" / "removed" the ones with a value.
-const { toGrams } = require('./foodTable');
+const { round, toRoundedGrams } = require('./foodTable');
 
 const CHANGE_SECTIONS = ['info', 'tools', 'ingredients', 'steps'];
 
 // unit and grams are shown as part of the amount; line_id and kind are bookkeeping.
 const COLUMNS_SHOWN_INSIDE_OTHERS = new Set(['line_id', 'kind', 'unit', 'grams']);
-
-const roundGrams = (value) => (value == null ? null : Math.round(value * 10) / 10);
 
 function columnNamesOf(diffRow) {
     return Object.keys(diffRow)
@@ -23,7 +21,7 @@ function amountSide(diffRow, side) {
     if (amount == null && unit == null) {
         return null;
     }
-    const grams = roundGrams(toGrams({ name: diffRow[`${side}_name`], amount, unit }));
+    const grams = toRoundedGrams({ name: diffRow[`${side}_name`], amount, unit });
     return { amount: amount == null ? null : Number(amount), unit, grams };
 }
 
@@ -47,7 +45,7 @@ function gramsDelta(fromValue, toValue) {
     if (fromValue?.grams == null || toValue?.grams == null) {
         return null;
     }
-    return roundGrams(toValue.grams - fromValue.grams);
+    return round(toValue.grams - fromValue.grams);
 }
 
 // Which ingredient or step a modified row is about.

@@ -38,7 +38,7 @@ router.post(
     waitForUploadTurn,
     express.raw({ type: () => true, limit: config.uploadMaxBytes, inflate: false }),
     async (req, res) => {
-        res.status(201).json(await uploadImage(req.account.user_id, req.body));
+        res.status(201).json(await uploadImage(req.account.user_id, req.body, req.query.use));
     }
 );
 

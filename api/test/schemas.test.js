@@ -4,7 +4,7 @@ const v = require('valibot');
 const { loadModule } = require('./helpers');
 
 const { registerSchema, loginSchema } = loadModule('schemas/accountSchemas.js');
-const { createRecipeSchema, pullRequestSchema, issueSchema, searchQuerySchema } = loadModule('schemas/recipeSchemas.js');
+const { createRecipeSchema, ingredientQuerySchema, pullRequestSchema, searchQuerySchema } = loadModule('schemas/recipeSchemas.js');
 
 const LONGEST_TEXT = 'あ'.repeat(21845);
 const TOO_LONG_TEXT = 'あ'.repeat(21846);
@@ -28,11 +28,9 @@ test('レシピの長文は TEXT 列に入る長さまで', () => {
     assert.equal(v.parse(createRecipeSchema, { title: 'a', description: '  ' }).description, null);
 });
 
-test('提案と質問の説明文も TEXT 列に入る長さまで', () => {
-    for (const schema of [pullRequestSchema, issueSchema]) {
-        assert.ok(v.is(schema, { title: 'a', content: LONGEST_TEXT }));
-        assert.ok(!v.is(schema, { title: 'a', content: TOO_LONG_TEXT }));
-    }
+test('提案の説明文も TEXT 列に入る長さまで', () => {
+    assert.ok(v.is(pullRequestSchema, { title: 'a', content: LONGEST_TEXT }));
+    assert.ok(!v.is(pullRequestSchema, { title: 'a', content: TOO_LONG_TEXT }));
 });
 
 test('材料の数量は0以上で DB の列に入る値だけ', () => {
@@ -43,6 +41,11 @@ test('材料の数量は0以上で DB の列に入る値だけ', () => {
     for (const amount of [-1, '-Infinity', 'Infinity', 100000000, 'abc']) {
         assert.ok(!withAmount(amount), String(amount));
     }
+});
+
+test('材料名の問い合わせは、レシピに書ける長さまで受け付ける', () => {
+    assert.ok(v.is(ingredientQuerySchema, { q: 'a'.repeat(255) }));
+    assert.ok(!v.is(ingredientQuerySchema, { q: 'a'.repeat(256) }));
 });
 
 test('見えない文字や決まった名前は、ユーザー名に使えない', () => {

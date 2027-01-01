@@ -15,7 +15,7 @@ test('画像の URL', { skip }, async (t) => {
     const app = await startIntegrationApp();
     t.after(() => app.close());
     const [owner, other] = [await app.register('owner'), await app.register('other')];
-    const put = (user, body) => app.call('PUT', '/recipes', { token: user.token, body: { title: '写真', ...body } });
+    const put = (user, body) => app.putRecipe(user, { title: '写真', ...body });
     const get = async (path, user = owner) => (await app.call('GET', path, { token: user.token })).body.data;
     const idOf = async (recipe) => (await app.admin.query('SELECT recipe_id FROM recipes WHERE public_id = ?', [recipe.id]))[0][0].recipe_id;
 
@@ -43,7 +43,9 @@ test('画像の URL', { skip }, async (t) => {
         const saved = await put(owner, { thumbnail: image, steps: [{ body: '切る', image_url: image }] });
         assert.deepEqual([saved.status, saved.body.data.thumbnail, saved.body.data.steps[0].image_url], [200, image, image]);
         const avatar = (url) => app.call('PATCH', '/users/me', { token: owner.token, body: { avatar_url: url } });
-        assert.equal((await avatar(image)).status, 200);
+        const asIcon = (url) => url.replace('/images/202612/', '/images/202612/icon-');
+        assert.equal((await avatar(asIcon(image))).status, 200);
+        assert.equal((await avatar(image)).status, 400);
         for (const url of [
             EXTERNAL,
             image.replace('images.test', 'images.test.evil.example'),
@@ -53,7 +55,7 @@ test('画像の URL', { skip }, async (t) => {
             image.replace('.jpg', '.svg'),
             `https://user@images.test/cookhub/images/1/${crypto.randomUUID()}.jpg`
         ]) {
-            const statuses = [await put(owner, { thumbnail: url }), await put(owner, { steps: [{ body: 'a', image_url: url }] }), await avatar(url)].map(({ status }) => status);
+            const statuses = [await put(owner, { thumbnail: url }), await put(owner, { steps: [{ body: 'a', image_url: url }] }), await avatar(asIcon(url))].map(({ status }) => status);
             assert.deepEqual(statuses, [400, 400, 400], url);
         }
         assert.equal((await avatar(null)).status, 200);
@@ -89,6 +91,7 @@ test('画像の URL', { skip }, async (t) => {
         }
         const restored = await app.call('POST', `/recipes/${recipe.id}/commits/${oldVersion}/restore`, { token: owner.token, body: {} });
         assert.equal(restored.status, 200);
+        assert.match(restored.body.data.latest_commit.message, /^以前の作り方に戻す: /);
         assert.deepEqual(restored.body.data.steps.map((step) => step.body), ['切る', '煮る']);
         assert.deepEqual(await storedImages(recipe), [null, null, null]);
     });
@@ -126,6 +129,7 @@ test('画像の URL', { skip }, async (t) => {
         await saveExternalImagesAsBefore(owner, recipe);
         await app.admin.query('UPDATE accounts SET avatar_url = ?', [EXTERNAL]);
         await app.call('POST', '/users/owner/follow', { token: other.token });
+        await app.call('POST', '/users/other/follow', { token: owner.token });
         const fork = await app.fork(other, recipe.id, { visibility: 'public' });
         await put(other, { id: fork.id, description: '提案' });
         const proposal = await app.propose(other, fork.id);
@@ -133,11 +137,10 @@ test('画像の URL', { skip }, async (t) => {
         await app.call('POST', `/recipes/${recipe.id}/collaborators`, { token: owner.token, body: { username: 'other', role: 'editor' } });
         const search = `q=${encodeURIComponent('一覧の写真')}`;
         for (const [path, user] of [
-            ['/recipes/home', other], ['/recipes/popular', other], ['/recipes/active', other], [`/recipes/search?${search}`, other],
-            ['/recipes/feed', other], ['/recipes/mine', owner], ['/recipes/shared', other], ['/recipes/pull-requests/mine', other],
-            ['/recipes/pull-requests/received', owner], [`/recipes/${recipe.id}`, owner], [`/recipes/${recipe.id}/family`, owner],
-            [`/recipes/${recipe.id}/collaborators`, owner], [`/recipes/${recipe.id}/pull-requests`, owner], [`/recipes/${proposal.id}/pull-request`, owner],
-            [`/recipes/${proposal.id}/pull-request/comments`, owner], ['/users?q=owner', owner], ['/users/me', owner], ['/users/owner', other],
+            ['/recipes/home', other], [`/recipes/search?${search}`, other],
+            ['/recipes/mine', owner], ['/recipes/mine', other], [`/recipes/${recipe.id}`, owner], [`/recipes/${fork.id}`, other], [`/recipes/${recipe.id}/family`, owner],
+            [`/recipes/${recipe.id}/collaborators`, owner], [`/recipes/${proposal.id}/pull-request`, owner],
+            ['/users?q=owner', owner], ['/users/me', owner], ['/users/me', other], ['/users/owner', other],
             ['/users/owner/recipes', other], ['/users/owner/followers', owner], ['/users/other/following', owner]
         ]) {
             const { status, body } = await app.call('GET', path, { token: user.token });

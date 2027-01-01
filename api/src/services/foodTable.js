@@ -3,13 +3,14 @@
 const jpFoods = require('../data/jp-foods.json');
 const { units } = require('../data/units.json');
 
+const MAX_NAME_LENGTH = 255;
+
 const UNIT_ALIASES = {
     ml: 'mL', cc: 'mL', l: 'L', グラム: 'g', キロ: 'kg',
-    大匙: '大さじ', 小匙: '小さじ', カップ: 'カップ', cup: 'カップ', ケ: '個', コ: '個'
+    大匙: '大さじ', 小匙: '小さじ', cup: 'カップ', ケ: '個', コ: '個'
 };
 
 const unitByName = new Map(units.map((unit) => [unit.name, unit]));
-const UNIT_NAMES = units.map((unit) => unit.name);
 
 function normalizeUnit(unit) {
     if (unit == null) {
@@ -22,13 +23,13 @@ function normalizeUnit(unit) {
     return unitByName.has(value) ? value : (UNIT_ALIASES[value] ?? UNIT_ALIASES[value.toLowerCase()] ?? value);
 }
 
-function isKnownUnit(unit) {
-    return unitByName.has(unit);
-}
-
 const isLeadingUnit = (unit) => unitByName.get(unit)?.prefix === true;
 
-const READABLE_FRACTIONS = [[1 / 4, '1/4'], [1 / 3, '1/3'], [1 / 2, '1/2'], [2 / 3, '2/3'], [3 / 4, '3/4']];
+const READABLE_FRACTIONS = [
+    [1 / 8, '1/8'], [1 / 6, '1/6'], [1 / 4, '1/4'], [1 / 3, '1/3'], [3 / 8, '3/8'], [1 / 2, '1/2'],
+    [5 / 8, '5/8'], [2 / 3, '2/3'], [3 / 4, '3/4'], [5 / 6, '5/6'], [7 / 8, '7/8']
+];
+const BETWEEN_NUMBER_AND_FRACTION = /(?<=\d)\s*(?=\d⁄\d)/g;
 const QUANTITY = String.raw`\d+と\d+/\d+|\d+/\d+|\d+(?:\.\d+)?`;
 const UNIT_THEN_QUANTITY = new RegExp(String.raw`^(\D*[^\d\s])\s*(${QUANTITY})$`);
 const QUANTITY_THEN_UNIT = new RegExp(String.raw`^(${QUANTITY})((?![〜~～-])\D*)$`);
@@ -43,7 +44,7 @@ function parseQuantity(text) {
 }
 
 function parseAmountText(text) {
-    const value = String(text ?? '').normalize('NFKC').trim();
+    const value = String(text ?? '').normalize('NFKC').replace(BETWEEN_NUMBER_AND_FRACTION, 'と').replaceAll('⁄', '/').trim();
     if (value === '') {
         return { amount: null, unit: null };
     }
@@ -85,7 +86,7 @@ function toHiragana(text) {
 
 // "玉ねぎ（みじん切り）" and "タマネギ" both become "玉ねぎ"-like keys.
 function nameKey(name) {
-    return toHiragana(String(name).normalize('NFKC'))
+    return toHiragana(String(name).normalize('NFKC').slice(0, MAX_NAME_LENGTH))
         .replace(/\([^)]*\)|【[^】]*】|\[[^\]]*\]/g, '')
         .replace(/[\s・]/g, '');
 }
@@ -117,24 +118,17 @@ function findFood(name) {
 }
 
 // Weight per volume only for foods with a known spoon weight; others are not guessed.
-// Dictionary names containing q, for ingredient suggestions.
-function searchFoodNames(q) {
-    const key = nameKey(q);
-    return foods.flatMap((food) => food.names).filter((name) => nameKey(name).includes(key));
-}
-
 function gramsPerMl(food) {
     return food?.tbsp ? food.tbsp / 15 : null;
 }
 
 // Grams of one ingredient line, or null when it cannot be weighed (少々, unknown pieces, ...).
-function toGrams({ name, amount, unit }) {
+function toGrams({ name, amount, unit }, food = findFood(name)?.food ?? null) {
     const value = amount == null ? null : Number(amount);
     if (value == null || !Number.isFinite(value)) {
         return null;
     }
     const definition = unitByName.get(normalizeUnit(unit));
-    const food = findFood(name)?.food ?? null;
     if (definition?.group === 'weight') {
         return value * definition.factor;
     }
@@ -149,6 +143,11 @@ function toGrams({ name, amount, unit }) {
 function round(value, digits = 1) {
     const scale = 10 ** digits;
     return Math.round(value * scale) / scale;
+}
+
+function toRoundedGrams(line, food) {
+    const grams = toGrams(line, food);
+    return grams === null ? null : round(grams);
 }
 
 /**
@@ -168,7 +167,7 @@ function nutritionOf(ingredients = [], servings = null) {
             unknown.push(item.name);
             continue;
         }
-        const grams = toGrams(item);
+        const grams = toGrams(item, match.food);
         if (grams == null) {
             unmeasured.push(item.name);
             continue;
@@ -209,6 +208,13 @@ function roundGrams(value) {
     return value >= 10 ? Math.round(value) : Math.max(0.5, half(value));
 }
 
+function roundWeight(value, unit) {
+    if (unit !== 'kg') {
+        return { amount: roundGrams(value), unit };
+    }
+    return value < 1 ? { amount: roundGrams(value * 1000), unit: 'g' } : { amount: round(value, 2), unit };
+}
+
 function roundCount(value) {
     if (value < 1) {
         return quarter(value);
@@ -244,38 +250,32 @@ function scaleIngredient(item, ratio, { grams = false } = {}) {
         return { ...item, unit };
     }
     const definition = unitByName.get(unit);
-    if (grams && definition?.group !== 'weight') {
-        const weight = toGrams({ ...item, unit });
-        if (weight != null) {
-            return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
-        }
+    const weight = grams && definition?.group !== 'weight' ? toGrams({ ...item, unit }) : null;
+    if (weight != null) {
+        return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
     }
     const scaled = value * ratio;
-    if (definition?.group === 'weight') {
-        return definition.name === 'kg' && scaled < 1
-            ? { ...item, amount: roundGrams(scaled * 1000), unit: 'g' }
-            : { ...item, amount: definition.name === 'kg' ? round(scaled, 2) : roundGrams(scaled), unit };
+    switch (definition?.group) {
+        case 'weight':
+            return { ...item, ...roundWeight(scaled, unit) };
+        case 'volume':
+            return { ...item, ...roundVolume(scaled * definition.factor, unit) };
+        case 'pinch':
+        case 'word':
+            return { ...item, unit };
+        default:
+            return { ...item, amount: roundCount(scaled), unit };
     }
-    if (definition?.group === 'volume') {
-        return { ...item, ...roundVolume(scaled * definition.factor, unit) };
-    }
-    if (definition?.group === 'pinch' || definition?.group === 'word') {
-        return { ...item, unit };
-    }
-    return { ...item, amount: roundCount(scaled), unit };
 }
 
 module.exports = {
-    UNIT_NAMES,
     normalizeUnit,
-    isKnownUnit,
     parseAmountText,
     formatAmountText,
-    nameKey,
     findFood,
-    searchFoodNames,
     gramsPerMl,
-    toGrams,
+    round,
+    toRoundedGrams,
     nutritionOf,
     nutritionDelta,
     scaleIngredient

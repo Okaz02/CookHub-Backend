@@ -10,7 +10,7 @@ const connectionConfig = {
     timezone: 'Z',
     decimalNumbers: true,
     typeCast(field, next) {
-        if (field.type === 'TINY' && field.length === 1) {
+        if (field.type === 'TINY') {
             const value = field.string();
             return value === null ? null : value === '1';
         }
@@ -25,16 +25,15 @@ function lostWriteRace(error) {
     return error.errno === SERIALIZATION_FAILURE || /resulted in a working set with constraint violations/.test(error.message);
 }
 
-async function retryLostWrites(work) {
-    for (let attempt = 1; ; attempt += 1) {
-        try {
-            return await work();
-        } catch (error) {
-            if (!lostWriteRace(error) || attempt === MAX_ATTEMPTS) {
-                throw error;
-            }
-            await setTimeout(Math.random() * 20 * attempt);
+async function retryLostWrites(work, attempt = 1) {
+    try {
+        return await work();
+    } catch (error) {
+        if (!lostWriteRace(error) || attempt === MAX_ATTEMPTS) {
+            throw error;
         }
+        await setTimeout(Math.random() * 20 * attempt);
+        return retryLostWrites(work, attempt + 1);
     }
 }
 

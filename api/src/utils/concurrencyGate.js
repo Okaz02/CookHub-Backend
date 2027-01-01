@@ -24,10 +24,11 @@ function concurrencyGate({ total, perKey, waitingPerKey }) {
                 runningByKey.delete(key);
             }
             const nextIndex = waiting.findIndex((entry) => canStart(entry.key));
-            if (nextIndex !== -1) {
-                const [next] = waiting.splice(nextIndex, 1);
-                next.resolve(start(next.key));
+            if (nextIndex === -1) {
+                return;
             }
+            const [next] = waiting.splice(nextIndex, 1);
+            next.resolve(start(next.key));
         };
     }
 

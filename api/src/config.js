@@ -43,6 +43,7 @@ function mail(env) {
             host: env.SMTP_HOST,
             port,
             secure: port === 465,
+            requireTLS: Boolean(env.SMTP_USER),
             auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD } : undefined
         }
     };

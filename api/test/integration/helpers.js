@@ -68,8 +68,12 @@ async function startIntegrationApp() {
         });
     }
 
+    function putRecipe(user, recipe) {
+        return app.call('PUT', '/recipes', { token: user.token, body: { commit_message: '保存', ...recipe } });
+    }
+
     async function save(user, recipe) {
-        const { status, body } = await app.call('PUT', '/recipes', { token: user.token, body: { title: '肉じゃが', ...recipe } });
+        const { status, body } = await putRecipe(user, { title: '肉じゃが', ...recipe });
         if (status !== 200) {
             throw Object.assign(new Error(`save failed: ${status} ${JSON.stringify(body)}`), { status, body });
         }
@@ -95,13 +99,13 @@ async function startIntegrationApp() {
     }
 
     async function close() {
-        await app.close();
         await loadModule('db/pool.js').pool.end();
         await admin.query(`DROP DATABASE ${process.env.DOLT_DATABASE}`);
         await admin.end();
+        await app.close();
     }
 
-    return { ...app, admin, sentMails, codeSentTo, register, registerAndVerify, save, fork, propose, close };
+    return { ...app, admin, sentMails, codeSentTo, register, registerAndVerify, putRecipe, save, fork, propose, close };
 }
 
 module.exports = { skip, countQueries, startIntegrationApp };

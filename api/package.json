@@ -5,7 +5,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
@@ -17,5 +18,10 @@
     "nodemailer": "^11.4.1",
     "sharp": "0.35.6",
     "valibot": "^1.6.0"
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "express-openapi-validator": "^5.9.0"
   }
 }

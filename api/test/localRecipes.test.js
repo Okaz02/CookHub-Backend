@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('./helpers');
 
-const { toRecipeContent } = loadModule('services/localRecipeContent.js');
+const { toRecipeContent } = require('../scripts/import-local-recipes');
 const localRecipes = loadModule('data/local-recipes.json');
 
 test('郷土料理は、提供元がすべて冊子の大分県を除く46都道府県にあり、そのままレシピとして登録できる', () => {

@@ -5,6 +5,7 @@ const { normalizeUnit } = require('../services/foodTable');
 
 const TEXT_COLUMN_BYTES = 65535;
 const MAX_LINES = 200;
+const MAX_TOOLS = 30;
 const MAX_EDITED_LINES = 1000;
 
 // "少々" and "適量" are amounts in themselves.
@@ -100,10 +101,9 @@ const recipeFields = {
     description: optionalText(),
     thumbnail: optionalImageUrl(),
     servings: servings(),
-    tools: v.optional(textList(30)),
+    tools: v.optional(textList(MAX_TOOLS)),
     ingredients: v.optional(v.pipe(v.array(ingredientSchema), v.maxLength(MAX_LINES))),
-    steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES))),
-    commit_message: optionalText(255)
+    steps: v.optional(v.pipe(v.array(stepSchema), v.maxLength(MAX_LINES)))
 };
 
 const editableAmountsSchema = v.looseObject({
@@ -114,6 +114,8 @@ const editableAmountsSchema = v.looseObject({
         v.maxLength(MAX_EDITED_LINES)
     ))
 });
+
+const saveSchema = v.object({ commit_message: requiredText(255), expected_head: optionalText(64) });
 
 const savedRecipeIdSchema = v.optional(v.nullable(v.pipe(v.string(), v.regex(PUBLIC_ID_PATTERN))), null);
 
@@ -135,17 +137,6 @@ const forkSchema = v.object({
     grams: v.optional(v.boolean(), false)
 });
 
-const portQuerySchema = v.object({
-    servings: servings(),
-    grams: v.optional(
-        v.pipe(
-            v.union([v.picklist(['true', 'false', '1', '0']), v.boolean()]),
-            v.transform((value) => value === true || value === 'true' || value === '1')
-        ),
-        false
-    )
-});
-
 const csv = () => v.optional(
     v.pipe(
         v.string(),
@@ -156,15 +147,35 @@ const csv = () => v.optional(
     ''
 );
 
-const queryNumber = (max, fallback) => {
-    const schema = v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(1), v.maxValue(max)));
+const queryNumber = (max, fallback, min = 1) => {
+    const schema = v.pipe(v.union([v.string(), v.number()]), v.transform(toNumber), numeric(v.integer(), v.minValue(min), v.maxValue(max)));
     return fallback === undefined ? v.optional(schema) : v.optional(schema, fallback);
 };
 
-const queryText = () => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100)), '');
+const LIST_PART_SIZE = 30;
+const MAX_SEARCH_LIMIT = 100;
+// A screen that comes back into view asks for every row it already shows, so its place in the list is kept.
+const MAX_LIST_LIMIT = 1000;
+const MAX_LIST_OFFSET = 1_000_000;
 
-// tools (comma separated) and tool (repeated, commas kept): recipes that list tools, all inside this set;
-// an empty list does not filter.
+const listRangeEntries = (maxLimit = MAX_LIST_LIMIT) => ({
+    offset: queryNumber(MAX_LIST_OFFSET, 0, 0),
+    limit: queryNumber(maxLimit, LIST_PART_SIZE)
+});
+
+const listRangeSchema = v.object(listRangeEntries());
+
+const screenListsSchema = (listNames) => v.object({ ...listRangeEntries(), list: v.optional(v.picklist(listNames)) });
+
+const homeListsSchema = screenListsSchema(['feed_events', 'active_recipes', 'popular_recipes']);
+const userListsSchema = screenListsSchema(['original_recipes', 'arrangements']);
+const ownListsSchema = screenListsSchema(['original_recipes', 'arrangements', 'received_pull_requests', 'sent_pull_requests']);
+const myRecipeListsSchema = screenListsSchema(['public_recipes', 'private_recipes', 'shared_recipes']);
+const recipeListsSchema = screenListsSchema(['arrangements', 'other_setup_recipes', 'pull_requests']);
+
+const queryText = (max = 100) => v.optional(v.pipe(v.string(), v.trim(), v.maxLength(max)), '');
+
+// tools (comma separated) and tool (repeated, commas kept) are read as one list; an empty list does not filter.
 const searchQuerySchema = v.pipe(
     v.object({
         q: queryText(),
@@ -173,12 +184,12 @@ const searchQuerySchema = v.pipe(
             v.pipe(
                 v.union([v.string(), v.array(v.string())]),
                 v.transform((value) => [value].flat()),
-                textList(30)
+                textList(MAX_TOOLS)
             ),
             () => []
         ),
         servings: queryNumber(99),
-        limit: queryNumber(100, 50)
+        ...listRangeEntries(MAX_SEARCH_LIMIT)
     }),
     v.transform(({ tool, ...query }) => ({ ...query, tools: [...new Set([...query.tools, ...tool])] })),
     v.check(
@@ -187,17 +198,12 @@ const searchQuerySchema = v.pipe(
     )
 );
 
-// kind is still accepted from older clients; every tag is a tool now.
-const setupTagQuerySchema = v.object({
-    kind: v.optional(v.picklist(['heat', 'tool'])),
+const suggestionQuerySchema = v.object({
     q: queryText(),
     limit: queryNumber(50, 20)
 });
 
-const ingredientQuerySchema = v.object({
-    q: queryText(),
-    limit: queryNumber(50, 20)
-});
+const ingredientQuerySchema = v.object({ q: queryText(255) });
 
 const userSearchSchema = v.object({
     q: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100)),
@@ -206,15 +212,11 @@ const userSearchSchema = v.object({
 
 // sort=stars lists the most liked first; otherwise the most recently updated first.
 const ownerRecipesQuerySchema = v.object({
+    ...listRangeEntries(),
     sort: v.optional(v.picklist(['updated', 'stars']), 'updated')
 });
 
 const pullRequestSchema = v.object({
-    title: requiredText(255),
-    content: optionalText()
-});
-
-const issueSchema = v.object({
     title: requiredText(255),
     content: optionalText()
 });
@@ -268,19 +270,25 @@ const collaboratorParamsSchema = v.object({
 
 module.exports = {
     MAX_LINES,
+    MAX_TOOLS,
     editableAmountsSchema,
     savedRecipeIdSchema,
+    saveSchema,
     createRecipeSchema,
     updateRecipeSchema,
     forkSchema,
-    portQuerySchema,
+    listRangeSchema,
+    homeListsSchema,
+    userListsSchema,
+    ownListsSchema,
+    myRecipeListsSchema,
+    recipeListsSchema,
     searchQuerySchema,
-    setupTagQuerySchema,
+    suggestionQuerySchema,
     ingredientQuerySchema,
     userSearchSchema,
     ownerRecipesQuerySchema,
     pullRequestSchema,
-    issueSchema,
     commentSchema,
     collaboratorSchema,
     collaboratorRoleSchema,

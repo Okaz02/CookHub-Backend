@@ -3,16 +3,34 @@
 // 登録済みのもの（source_url が同じもの）は飛ばすので、何度動かしてもよい。
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
+const v = require('valibot');
 const { pool } = require('../src/db/pool');
 const { withVersionedTransaction } = require('../src/db/transaction');
 const recipeContentDb = require('../src/db/recipeContentDb');
-const { toRecipeContent } = require('../src/services/localRecipeContent');
+const { createRecipeSchema } = require('../src/schemas/recipeSchemas');
+const { parseAmountText } = require('../src/services/foodTable');
 const { comparableUsername } = require('../src/utils/comparableUsername');
 const { generatePublicId } = require('../src/utils/publicId');
 
 const ACCOUNT = { username: '全国の郷土料理', email: 'local-recipes@cookhub.invalid' };
 const RECIPES_PER_COMMIT = 100;
-const localRecipes = require(path.resolve(process.argv[2] ?? path.join(__dirname, '../src/data/local-recipes.json')));
+
+function toRecipeContent({ title, prefecture, history, provider, source_url: sourceUrl, servings, ingredients, steps }) {
+    const description = [
+        `${prefecture}の郷土料理。`,
+        history,
+        provider && `レシピ提供元: ${provider}`,
+        `出典: 農林水産省「うちの郷土料理」（${sourceUrl}）を加工して作成`
+    ].filter(Boolean).join('\n\n');
+    const { visibility, ...content } = v.parse(createRecipeSchema, {
+        title,
+        description,
+        servings,
+        ingredients: ingredients.map(({ name, amount }) => ({ name, ...parseAmountText(amount) })),
+        steps: steps.map((body) => ({ body }))
+    });
+    return content;
+}
 
 async function requireLocalRecipeAccountId() {
     const findAccount = () => pool.query('SELECT user_id FROM accounts WHERE email = ?', [ACCOUNT.email]);
@@ -51,6 +69,7 @@ async function importRecipes(ownerId, recipes) {
 }
 
 async function importNewLocalRecipes() {
+    const localRecipes = require(path.resolve(process.argv[2] ?? path.join(__dirname, '../src/data/local-recipes.json')));
     const [imported] = await pool.query('SELECT source_url FROM local_recipes');
     const importedUrls = new Set(imported.map((row) => row.source_url));
     const newRecipes = localRecipes.filter((recipe) => !importedUrls.has(recipe.source_url));
@@ -61,4 +80,8 @@ async function importNewLocalRecipes() {
     console.log(`登録した郷土料理: ${newRecipes.length}件（登録済み: ${importedUrls.size}件）`);
 }
 
-importNewLocalRecipes().finally(() => pool.end());
+if (require.main === module) {
+    importNewLocalRecipes().finally(() => pool.end());
+}
+
+module.exports = { toRecipeContent };

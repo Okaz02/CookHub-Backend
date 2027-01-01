@@ -9,6 +9,8 @@ const recipeRoutes = require('./routes/recipeRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const userRoutes = require('./routes/userRoutes');
 
+const PREFLIGHT_CACHE_SECONDS = 2 * 60 * 60;
+
 function warnOnceAboutProxy() {
     let warned = false;
     return (req, res, next) => {
@@ -27,7 +29,7 @@ if (config.trustProxy !== null) {
     app.use(warnOnceAboutProxy());
 }
 app.disable('x-powered-by');
-app.use(cors(config.corsOrigins ? { origin: config.corsOrigins, credentials: true } : undefined));
+app.use(cors({ maxAge: PREFLIGHT_CACHE_SECONDS, ...(config.corsOrigins && { origin: config.corsOrigins, credentials: true }) }));
 // Uploads read the raw body, so they must be routed before the JSON parser.
 app.use('/api/uploads', uploadRoutes);
 app.use(express.json({ limit: '200kb' }));

@@ -11,7 +11,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
     t.after(() => app.close());
     const [tanaka, sato, suzuki] = [await app.register('tanaka'), await app.register('sato'), await app.register('suzuki')];
     const get = async (path, user = null) => app.call('GET', path, { token: user?.token });
-    const setVisibility = (user, id, visibility, title) => app.call('PUT', '/recipes', { token: user.token, body: { id, title, visibility } });
+    const setVisibility = (user, id, visibility, title) => app.putRecipe(user, { id, title, visibility });
 
     await t.test('非公開になった元レシピの名前・オーナー・ID は、アレンジのどこにも出ない', async () => {
         const secret = await app.save(tanaka, { title: 'ひみつの煮物' });
@@ -28,10 +28,9 @@ test('非公開のレシピの情報', { skip }, async (t) => {
             `/recipes/${fork.id}/commits`,
             `/recipes/${fork.id}/commits/${fork.latest_commit.sha}`,
             `/recipes/${fork.id}/family`,
-            '/recipes/home',
-            '/recipes/popular',
-            '/recipes/active',
-            '/recipes/feed',
+            '/recipes/home#popular_recipes',
+            '/recipes/home#active_recipes',
+            '/recipes/home#feed_events',
             '/recipes/search?q=別の',
             '/users/sato',
             '/users/sato/recipes'
@@ -39,7 +38,8 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         for (const page of pages) {
             const { status, body } = await get(page, suzuki);
             assert.equal(status, 200, page);
-            const text = JSON.stringify(body);
+            const section = page.split('#')[1];
+            const text = JSON.stringify(section ? body.data[section] : body);
             assert.ok(text.includes('別の名前') || text.includes('アレンジを作成'), page);
             assert.ok(!text.includes('ひみつの煮物') && !text.includes(secret.id), `${page}: ${text.slice(0, 600)}`);
         }
@@ -116,18 +116,19 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         await app.save(sato, { id: fork.id, title: '改良', servings: 3 });
         const proposal = await app.propose(sato, fork.id);
         const open = await get(`/recipes/${proposal.id}/pull-request`, sato);
-        assert.equal(open.body.data.before.description, '公開中の説明');
+        assert.equal(open.body.data.nutrition.before.per_serving, false);
 
-        await app.call('PUT', '/recipes', { token: tanaka.token, body: { id: target.id, title: '秘密の新名', description: '秘密の説明', visibility: 'private' } });
+        await app.putRecipe(tanaka, { id: target.id, title: '秘密の新名', description: '秘密の説明', visibility: 'private' });
         const { status, body } = await get(`/recipes/${proposal.id}/pull-request`, sato);
         assert.equal(status, 200);
         assert.equal(body.data.title, '改良');
         assert.ok(body.data.changes.length > 0);
-        assert.deepEqual([body.data.before, body.data.nutrition, body.data.target_title], [null, null, null]);
-        for (const page of [`/recipes/${proposal.id}/pull-request`, '/users/me', '/recipes/pull-requests/mine']) {
+        assert.deepEqual([body.data.nutrition, body.data.target_title], [null, null]);
+        for (const page of [`/recipes/${proposal.id}/pull-request`, `/recipes/${fork.id}`, '/users/me']) {
             assert.ok(!JSON.stringify((await get(page, sato)).body).includes('秘密の'), page);
         }
-        assert.equal((await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data.before.description, '秘密の説明');
+        const seenByOwner = (await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data;
+        assert.deepEqual([seenByOwner.target_title, seenByOwner.nutrition.before.per_serving], ['秘密の新名', false]);
     });
 
     await t.test('提案が終わったあとの非公開アレンジの変更は、相手に見せない', async () => {
@@ -147,7 +148,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         await nextSecond();
         await app.save(sato, { id: fork.id, title: '見送り後の名前', commit_message: '見送り後の変更' });
 
-        for (const page of [`/recipes/${proposal.id}/pull-request`, `/recipes/${proposal.id}/pull-request/comments`, `/recipes/${target.id}`, '/users/me']) {
+        for (const page of [`/recipes/${proposal.id}/pull-request`, `/recipes/${target.id}`, '/users/me']) {
             assert.ok(!JSON.stringify((await get(page, tanaka)).body).includes('見送り後の'), page);
         }
         const closed = (await get(`/recipes/${proposal.id}/pull-request`, tanaka)).body.data;
@@ -164,7 +165,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         const calls = [
             ['GET', '/edit'], ['DELETE', ''], ['POST', `/commits/${'a'.repeat(32)}/restore`], ['POST', '/star'], ['DELETE', '/star'],
             ['POST', '/collaborators'], ['PATCH', '/collaborators/1'], ['DELETE', '/collaborators/1'],
-            ['POST', '/fork'], ['POST', '/issue/create'], ['POST', '/pull-request/create']
+            ['POST', '/fork'], ['POST', '/pull-request/create']
         ];
         for (const [method, path] of calls) {
             const existing = await app.call(method, `/recipes/${secret.id}${path}`);
@@ -179,7 +180,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
         await app.save(tanaka, { id: fork.id, title: '共同', servings: 5 });
         const proposal = await app.propose(tanaka, fork.id);
         for (const [method, path, body] of [
-            ['GET', '/pull-request'], ['GET', '/pull-request/comments'], ['POST', '/pull-request/comments', { body: 'a' }],
+            ['GET', '/pull-request'], ['POST', '/pull-request/comments', { body: 'a' }],
             ['POST', '/pull-request/close'], ['POST', '/pull-request/merge', { expected_head: 'a' }]
         ]) {
             const hidden = await app.call(method, `/recipes/${proposal.id}${path}`, { token: suzuki.token, body });

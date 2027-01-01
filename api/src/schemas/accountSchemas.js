@@ -1,5 +1,5 @@
 const v = require('valibot');
-const { isUploadedImageUrl } = require('../utils/imageUrl');
+const { isUploadedIconUrl } = require('../utils/imageUrl');
 const { comparableUsername } = require('../utils/comparableUsername');
 
 const EMOJI = /\p{RGI_Emoji}/gv;
@@ -55,7 +55,7 @@ const profileUpdateSchema = v.object({
         v.pipe(
             v.nullable(v.string()),
             v.transform(blankToNull),
-            v.nullable(v.pipe(v.string(), v.maxLength(512), v.check(isUploadedImageUrl, 'the URL of an uploaded image')))
+            v.nullable(v.pipe(v.string(), v.maxLength(512), v.check(isUploadedIconUrl, 'the URL of an image uploaded with ?use=icon')))
         )
     ),
     bio: v.optional(v.pipe(v.nullable(v.string()), v.transform(blankToNull), v.nullable(v.pipe(v.string(), v.maxLength(300)))))

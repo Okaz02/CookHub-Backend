@@ -1,0 +1,1711 @@
+openapi: 3.1.0
+info:
+  title: CookHub API
+  version: '1'
+  description: 決まりの理由と細かい動きは README.md に書く。テストは、届いた応答をこの仕様と照らし合わせる。
+
+servers:
+  - url: /
+
+security:
+  - accessToken: []
+  - sessionCookie: []
+
+paths:
+  /api/accounts/register:
+    post:
+      summary: 登録の受け付け + 確認コードのメール
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password]
+              properties:
+                username: { type: string, minLength: 1, maxLength: 255 }
+                email: { type: string, format: email, maxLength: 255 }
+                password: { type: string, minLength: 8, description: UTF-8 で72バイトまで }
+      responses:
+        '202':
+          description: コードを送った
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registration_id]
+                properties:
+                  registration_id: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/register/verify:
+    post:
+      summary: アカウント作成 + トークン発行
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_id, code]
+              properties:
+                registration_id: { type: string, format: uuid }
+                code: { $ref: '#/components/schemas/VerificationCode' }
+      responses:
+        '201': { $ref: '#/components/responses/SignedIn' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/password-reset:
+    post:
+      summary: パスワード再設定の確認コードのメール
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 255 }
+      responses:
+        '202':
+          description: 登録の無いメールアドレスでも同じ応答になる
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reset_id]
+                properties:
+                  reset_id: { type: string, format: uuid }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/password-reset/confirm:
+    post:
+      summary: パスワードの再設定
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reset_id, code, password]
+              properties:
+                reset_id: { type: string, format: uuid }
+                code: { $ref: '#/components/schemas/VerificationCode' }
+                password: { type: string, minLength: 8, description: UTF-8 で72バイトまで }
+      responses:
+        '200': { $ref: '#/components/responses/Done' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/login:
+    post:
+      summary: ログイン + トークン発行
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 1, maxLength: 255 }
+                password: { type: string, minLength: 1, maxLength: 72 }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/session:
+    get:
+      summary: ログイン状態の確認
+      responses:
+        '200':
+          description: ログイン中のアカウント
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/accounts/logout:
+    post:
+      summary: 使っているトークンを無効にする
+      responses:
+        '200': { $ref: '#/components/responses/Done' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users:
+    get:
+      summary: ユーザー名で検索
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: 完全一致を先頭にした、ユーザー名の順
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/Person' } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/me:
+    get:
+      summary: 自分のプロフィール・レシピ・提案
+      parameters:
+        - { name: list, in: query, schema: { $ref: '#/components/schemas/OwnPageList' } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: list を付けると、その一覧だけを返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/OwnPage'
+                      - $ref: '#/components/schemas/OneList'
+                  has_more: { $ref: '#/components/schemas/HasMoreByList' }
+                  totals: { $ref: '#/components/schemas/TotalsByList' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      summary: アイコン画像と自己紹介の変更
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                avatar_url:
+                  type: [string, 'null']
+                  maxLength: 512
+                  description: use=icon で送った画像の URL
+                bio: { type: [string, 'null'], maxLength: 300 }
+      responses:
+        '200':
+          description: 変更後のアカウント
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/Account' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/me/kitchens:
+    get:
+      summary: 自分のマイキッチン一覧
+      responses:
+        '200':
+          description: 登録した順
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/Kitchen' } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: マイキッチンを登録
+      requestBody: { $ref: '#/components/requestBodies/Kitchen' }
+      responses:
+        '201': { $ref: '#/components/responses/Kitchen' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/me/kitchens/{kitchenId}:
+    parameters:
+      - { name: kitchenId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      summary: マイキッチンを更新
+      requestBody: { $ref: '#/components/requestBodies/Kitchen' }
+      responses:
+        '200': { $ref: '#/components/responses/Kitchen' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      summary: マイキッチンを削除
+      responses:
+        '200':
+          description: 削除したキッチン
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/{username}:
+    parameters:
+      - $ref: '#/components/parameters/Username'
+    get:
+      summary: プロフィール・集計値・レシピ
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: list, in: query, schema: { $ref: '#/components/schemas/UserPageList' } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: list を付けると、その一覧だけを返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/UserPage'
+                      - $ref: '#/components/schemas/OneList'
+                  has_more: { $ref: '#/components/schemas/HasMoreByList' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/{username}/recipes:
+    parameters:
+      - $ref: '#/components/parameters/Username'
+    get:
+      summary: そのユーザーのレシピ一覧
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: sort, in: query, schema: { enum: [updated, stars], default: updated } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 閲覧者が見られるレシピ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+                  has_more: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/{username}/followers:
+    parameters:
+      - $ref: '#/components/parameters/Username'
+    get:
+      summary: フォロワーの一覧
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { $ref: '#/components/responses/People' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/{username}/following:
+    parameters:
+      - $ref: '#/components/parameters/Username'
+    get:
+      summary: フォロー中のユーザーの一覧
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { $ref: '#/components/responses/People' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/users/{username}/follow:
+    parameters:
+      - $ref: '#/components/parameters/Username'
+    post:
+      summary: フォロー
+      responses:
+        '200': { $ref: '#/components/responses/Follow' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      summary: フォロー解除
+      responses:
+        '200': { $ref: '#/components/responses/Follow' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/uploads/images:
+    post:
+      summary: 画像アップロード
+      parameters:
+        - name: use
+          in: query
+          description: icon は256、photo は1600に縦横を収める
+          schema: { enum: [icon, photo], default: photo }
+      requestBody:
+        required: true
+        content:
+          image/*: {}
+      responses:
+        '201':
+          description: 保存した画像
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [url]
+                    properties:
+                      url: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes:
+    put:
+      summary: レシピの保存。id が無ければ作成、あれば更新
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecipeToSave' }
+      responses:
+        '200': { $ref: '#/components/responses/SavedRecipe' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/home:
+    get:
+      summary: ホーム（アレンジのおすすめ・フィード・活発なレシピ・人気のレシピ）
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: list, in: query, schema: { $ref: '#/components/schemas/HomePageList' } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: list を付けると、その一覧だけを返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/HomePage'
+                      - $ref: '#/components/schemas/OneList'
+                  has_more: { $ref: '#/components/schemas/HasMoreByList' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/search:
+    get:
+      summary: レシピ検索。q・tools・tool・servings のどれか1つは要る
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: tools, in: query, description: カンマ区切りの器具名, schema: { type: string } }
+        - name: tool
+          in: query
+          description: 器具名を1つ。繰り返して書ける
+          schema: { type: array, maxItems: 30, items: { type: string, maxLength: 100 } }
+        - { name: servings, in: query, schema: { type: integer, minimum: 1, maximum: 99 } }
+        - $ref: '#/components/parameters/Offset'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        '200':
+          description: users は、q があって offset が0のときだけ入る
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/SearchResults' }
+                  has_more:
+                    type: object
+                    required: [recipes]
+                    properties:
+                      recipes: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/setup-tags:
+    get:
+      summary: 器具名の候補
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: 公開レシピで多く使われている順
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, count]
+                      properties:
+                        name: { type: string }
+                        count: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/ingredients:
+    get:
+      summary: 材料名が食品の辞書にあるか
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 255 } }
+      responses:
+        '200':
+          description: 辞書にあれば registered が true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [registered]
+                    properties:
+                      registered: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/mine:
+    get:
+      summary: 自分のレシピ（公開・非公開・共有されたもの）
+      parameters:
+        - { name: list, in: query, schema: { $ref: '#/components/schemas/MyRecipesList' } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: list を付けると、その一覧だけを返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/MyRecipes'
+                      - $ref: '#/components/schemas/OneList'
+                  has_more: { $ref: '#/components/schemas/HasMoreByList' }
+                  totals: { $ref: '#/components/schemas/TotalsByList' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    get:
+      summary: レシピ詳細
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - { name: list, in: query, schema: { $ref: '#/components/schemas/RecipePageList' } }
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: list を付けると、その一覧だけを返す
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data:
+                    anyOf:
+                      - $ref: '#/components/schemas/RecipePage'
+                      - $ref: '#/components/schemas/OneList'
+                  has_more: { $ref: '#/components/schemas/HasMoreByList' }
+                  totals: { $ref: '#/components/schemas/TotalsByList' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      summary: レシピ削除（オーナーのみ）
+      responses:
+        '200':
+          description: 削除したレシピ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, commit, data]
+                properties:
+                  ok: { const: true }
+                  commit: { type: [string, 'null'] }
+                  data:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/edit:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    get:
+      summary: 編集フォームの形のレシピ
+      responses:
+        '200':
+          description: commit_message に変更メモを入れると、そのまま PUT /api/recipes に送れる
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/EditableRecipe' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/commits:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    get:
+      summary: 変更履歴の一覧
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 新しい順
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data, has_more]
+                properties:
+                  ok: { const: true }
+                  data: { type: array, items: { $ref: '#/components/schemas/Commit' } }
+                  has_more: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/commits/{commitId}:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+      - $ref: '#/components/parameters/CommitId'
+    get:
+      summary: 変更履歴1件の詳細（その時点のレシピを含む）
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: 変わったところと、その時点の中身
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/CommitDetail' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/commits/{commitId}/restore:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+      - $ref: '#/components/parameters/CommitId'
+    post:
+      summary: その時点の内容に戻す（編集できるメンバーのみ）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                commit_message: { type: [string, 'null'], maxLength: 255 }
+      responses:
+        '200': { $ref: '#/components/responses/SavedRecipe' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/family:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    get:
+      summary: 派生ツリー（家系図）
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: 閲覧者が見られるレシピ。2000件を超えると truncated が true になる
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [current_id, nodes, truncated]
+                    properties:
+                      current_id: { type: string }
+                      nodes: { type: array, items: { $ref: '#/components/schemas/FamilyMember' } }
+                      truncated: { type: boolean }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/star:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    post:
+      summary: いいね
+      responses:
+        '200': { $ref: '#/components/responses/Star' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      summary: いいねの取り消し
+      responses:
+        '200': { $ref: '#/components/responses/Star' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/collaborators:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    get:
+      summary: オーナーと共同編集者の一覧（メンバーのみ）
+      responses:
+        '200':
+          description: followed_users は、オーナーが見たときだけ120人まで入る
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [owner, collaborators, followed_users]
+                    properties:
+                      owner: { $ref: '#/components/schemas/Person' }
+                      collaborators: { type: array, items: { $ref: '#/components/schemas/Collaborator' } }
+                      followed_users: { type: array, items: { $ref: '#/components/schemas/PersonWithBio' } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: 共同編集者を追加（オーナーのみ）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, role]
+              properties:
+                username: { type: string, minLength: 1, maxLength: 255 }
+                role: { $ref: '#/components/schemas/CollaboratorRole' }
+      responses:
+        '201':
+          description: 追加した共同編集者
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/Collaborator' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/collaborators/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+      - { name: userId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    patch:
+      summary: 共同編集者の役割の変更（オーナーのみ）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/CollaboratorRole' }
+      responses:
+        '200':
+          description: 変更後の役割
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [user_id, role]
+                    properties:
+                      user_id: { type: integer }
+                      role: { $ref: '#/components/schemas/CollaboratorRole' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      summary: 共同編集者を外す（オーナー、または本人が抜ける）
+      responses:
+        '200':
+          description: 外した共同編集者
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: object
+                    required: [user_id]
+                    properties:
+                      user_id: { type: integer }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/fork:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    post:
+      summary: レシピを複製（アレンジ。servings で移植）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: [string, 'null'], maxLength: 255 }
+                visibility: { $ref: '#/components/schemas/Visibility' }
+                servings: { type: [integer, 'null'], minimum: 1, maximum: 99 }
+                grams: { type: boolean }
+      responses:
+        '201': { $ref: '#/components/responses/SavedRecipe' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{id}/pull-request/create:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+    post:
+      summary: 提案の作成（id は自分のアレンジ）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 255 }
+                content: { type: [string, 'null'], description: UTF-8 で65535バイトまで }
+      responses:
+        '201':
+          description: 作った提案
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/PullRequest' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{pullRequestId}/pull-request:
+    parameters:
+      - $ref: '#/components/parameters/PullRequestId'
+    get:
+      summary: 提案の詳細と差分
+      security: [{}, { accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: 提案と、変わるところ・やりとり
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/PullRequestDetail' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{pullRequestId}/pull-request/merge:
+    parameters:
+      - $ref: '#/components/parameters/PullRequestId'
+    post:
+      summary: 提案の取り込み（取り込み先のオーナーのみ）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_head]
+              properties:
+                expected_head: { type: string, minLength: 1, maxLength: 64, description: 確認した提案の source_head }
+                commit_message: { type: [string, 'null'], maxLength: 255 }
+      responses:
+        '200':
+          description: 取り込んだ提案
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, commit, data]
+                properties:
+                  ok: { const: true }
+                  commit: { type: string }
+                  data: { $ref: '#/components/schemas/PullRequest' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{pullRequestId}/pull-request/close:
+    parameters:
+      - $ref: '#/components/parameters/PullRequestId'
+    post:
+      summary: 提案を見送る（取り込み先のオーナーか提案者）
+      responses:
+        '200':
+          description: 見送った提案
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/PullRequest' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/recipes/{pullRequestId}/pull-request/comments:
+    parameters:
+      - $ref: '#/components/parameters/PullRequestId'
+    post:
+      summary: 提案にコメントする
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '201':
+          description: 書いたコメント
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: '#/components/schemas/Comment' }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    accessToken: { type: http, scheme: bearer }
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cookhub_session
+      description: X-CookHub-Client に web を付けたときだけ使える
+
+  parameters:
+    RecipeId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9A-Za-z]{12}$' }
+    CommitId:
+      name: commitId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9a-zA-Z]{1,64}$' }
+    PullRequestId:
+      name: pullRequestId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Username:
+      name: username
+      in: path
+      required: true
+      schema: { type: string }
+    Offset:
+      name: offset
+      in: query
+      description: 何件目のあとから返すか
+      schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+    Limit:
+      name: limit
+      in: query
+      description: 何件返すか
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 30 }
+
+  requestBodies:
+    Kitchen:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 50 }
+              servings: { type: [integer, 'null'], minimum: 1, maximum: 99 }
+              tools: { type: array, maxItems: 30, items: { type: string, minLength: 1, maxLength: 100 } }
+
+  responses:
+    Error:
+      description: error は、そのまま画面に出せる日本語の文
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+              issues: { type: string, description: 送った内容のどこが違うか。1行に1つ }
+              conflicts:
+                type: array
+                description: 提案の取り込みがぶつかったところ
+                items:
+                  type: object
+                  required: [table, count]
+                  properties:
+                    table: { type: string }
+                    count: { type: integer }
+    Done:
+      description: 終わった
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok]
+            properties:
+              ok: { const: true }
+    SignedIn:
+      description: token は、X-CookHub-Client に web を付けると入らず、Cookie で届く
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Account'
+              - type: object
+                properties:
+                  token: { type: string }
+    Kitchen:
+      description: 登録したキッチン
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, data]
+            properties:
+              ok: { const: true }
+              data: { $ref: '#/components/schemas/Kitchen' }
+    People:
+      description: フォローした日時の新しい順
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, data, has_more]
+            properties:
+              ok: { const: true }
+              data: { type: array, items: { $ref: '#/components/schemas/PersonWithBio' } }
+              has_more: { type: boolean }
+    Follow:
+      description: フォローしているか
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, data]
+            properties:
+              ok: { const: true }
+              data:
+                type: object
+                required: [following]
+                properties:
+                  following: { type: boolean }
+    SavedRecipe:
+      description: 保存したレシピ。中身が変わらなければ commit は null
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, commit, data]
+            properties:
+              ok: { const: true }
+              commit: { type: [string, 'null'] }
+              data: { $ref: '#/components/schemas/RecipeDetail' }
+    Star:
+      description: いいねしているかと、いいねの数
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, data]
+            properties:
+              ok: { const: true }
+              data:
+                type: object
+                required: [starred, stars_count]
+                properties:
+                  starred: { type: boolean }
+                  stars_count: { type: integer }
+
+  schemas:
+    VerificationCode: { type: string, pattern: '^\d{6}$' }
+
+    OwnPageList: { enum: [original_recipes, arrangements, received_pull_requests, sent_pull_requests] }
+    UserPageList: { enum: [original_recipes, arrangements] }
+    HomePageList: { enum: [feed_events, active_recipes, popular_recipes] }
+    MyRecipesList: { enum: [public_recipes, private_recipes, shared_recipes] }
+    RecipePageList: { enum: [arrangements, other_setup_recipes, pull_requests] }
+
+    HasMoreByList:
+      type: object
+      description: 一覧の名前ごとに、続きがあるか
+      additionalProperties: { type: boolean }
+
+    TotalsByList:
+      type: object
+      description: 一覧の名前ごとの全部の件数。list を付けないときだけ入る
+      additionalProperties: { type: integer }
+
+    OneList:
+      type: object
+      description: list で頼んだ一覧だけ
+      minProperties: 1
+      maxProperties: 1
+      additionalProperties: { type: array }
+
+    Person:
+      type: object
+      required: [user_id, username, avatar_url]
+      properties:
+        user_id: { type: integer }
+        username: { type: string }
+        avatar_url: { type: [string, 'null'] }
+
+    PersonWithBio:
+      allOf:
+        - $ref: '#/components/schemas/Person'
+        - type: object
+          required: [bio]
+          properties:
+            bio: { type: [string, 'null'] }
+
+    Account:
+      allOf:
+        - $ref: '#/components/schemas/PersonWithBio'
+        - type: object
+          required: [email, is_active, created_at, updated_at]
+          properties:
+            email: { type: string }
+            is_active: { type: boolean }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    UserStats:
+      type: object
+      required:
+        - recipes_count
+        - arrangements_count
+        - stars_received
+        - followers_count
+        - following_count
+        - proposals_merged
+        - proposals_closed
+        - proposals_open
+        - followed_by_viewer
+      properties:
+        recipes_count: { type: integer }
+        arrangements_count: { type: integer }
+        stars_received: { type: integer }
+        followers_count: { type: integer }
+        following_count: { type: integer }
+        proposals_merged: { type: integer }
+        proposals_closed: { type: integer }
+        proposals_open: { type: integer }
+        followed_by_viewer: { type: boolean }
+
+    UserPage:
+      allOf:
+        - $ref: '#/components/schemas/PersonWithBio'
+        - $ref: '#/components/schemas/UserStats'
+        - type: object
+          required: [original_recipes, arrangements]
+          properties:
+            original_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+            arrangements: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+
+    OwnPage:
+      allOf:
+        - $ref: '#/components/schemas/UserPage'
+        - type: object
+          required: [received_pull_requests, sent_pull_requests]
+          properties:
+            received_pull_requests: { type: array, items: { $ref: '#/components/schemas/ReceivedPullRequest' } }
+            sent_pull_requests: { type: array, items: { $ref: '#/components/schemas/PullRequest' } }
+
+    Kitchen:
+      type: object
+      required: [id, name, servings, tools]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        servings: { type: [integer, 'null'] }
+        tools: { type: array, items: { type: string } }
+
+    Visibility: { enum: [public, private] }
+
+    Variant:
+      enum: [original, arrange, port]
+      description: port は、元のレシピと人数か器具が違うアレンジ
+
+    CollaboratorRole: { enum: [editor, viewer] }
+
+    Permissions:
+      type: object
+      required: [admin, push, pull, member]
+      properties:
+        admin: { type: boolean, description: オーナー }
+        push: { type: boolean, description: オーナーか、編集できる共同編集者 }
+        pull: { type: boolean, description: 中身を見られる }
+        member: { type: boolean, description: オーナーか共同編集者 }
+
+    Recipe:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - thumbnail
+        - servings
+        - visibility
+        - owner
+        - permissions
+        - is_fork
+        - parent_recipe_id
+        - stars_count
+        - changes_count
+        - arrangements_count
+        - last_change
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: [string, 'null'], description: 一覧では先頭の200文字 }
+        thumbnail: { type: [string, 'null'] }
+        servings: { type: [integer, 'null'] }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        owner: { $ref: '#/components/schemas/Person' }
+        permissions: { $ref: '#/components/schemas/Permissions' }
+        is_fork: { type: boolean }
+        parent_recipe_id: { type: [string, 'null'], description: 閲覧者が元のレシピを見られなければ null }
+        stars_count: { type: integer }
+        changes_count: { type: integer }
+        arrangements_count: { type: integer }
+        last_change: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Ingredient:
+      type: object
+      required: [id, name, amount, unit]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        amount: { type: [number, 'null'] }
+        unit: { type: [string, 'null'] }
+
+    WeighedIngredient:
+      allOf:
+        - $ref: '#/components/schemas/Ingredient'
+        - type: object
+          required: [grams, grams_per_ml, grams_per_piece, food]
+          properties:
+            grams: { type: [number, 'null'] }
+            grams_per_ml: { type: [number, 'null'] }
+            grams_per_piece: { type: [number, 'null'] }
+            food:
+              description: 日本食品標準成分表の食品。exact が false なら、名前の一部で結びつけた
+              oneOf:
+                - type: object
+                  required: [code, name, exact]
+                  properties:
+                    code: { type: string }
+                    name: { type: string }
+                    exact: { type: boolean }
+                - type: 'null'
+
+    Step:
+      type: object
+      required: [id, body, image_url]
+      properties:
+        id: { type: string }
+        body: { type: string }
+        image_url: { type: [string, 'null'] }
+
+    Nutrition:
+      type: object
+      required: [per_serving, salt, sugar, counted, unknown, unmeasured, guessed]
+      properties:
+        per_serving: { type: boolean, description: true なら salt と sugar は1人分 }
+        salt: { type: number, description: 食塩相当量（g） }
+        sugar: { type: number, description: 糖質（g） }
+        counted: { type: array, items: { type: string } }
+        unknown: { type: array, items: { type: string }, description: 辞書に無い材料 }
+        unmeasured: { type: array, items: { type: string }, description: 重さの分からない材料 }
+        guessed:
+          type: array
+          description: 名前の一部で結びつけた材料
+          items:
+            type: object
+            required: [name, food]
+            properties:
+              name: { type: string }
+              food: { type: string }
+
+    Commit:
+      type: object
+      required: [sha, message, author, date]
+      properties:
+        sha: { type: string }
+        message: { type: string }
+        author:
+          type: object
+          required: [username]
+          properties:
+            username: { type: string }
+        date: { type: string, format: date-time }
+
+    RecipeSnapshot:
+      type: object
+      required: [title, description, thumbnail, servings, tools, ingredients, steps]
+      properties:
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        thumbnail: { type: [string, 'null'] }
+        servings: { type: [integer, 'null'] }
+        tools: { type: array, items: { type: string } }
+        ingredients: { type: array, items: { $ref: '#/components/schemas/Ingredient' } }
+        steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+
+    ChangedAmount:
+      type: object
+      required: [amount, unit, grams]
+      properties:
+        amount: { type: [number, 'null'] }
+        unit: { type: [string, 'null'] }
+        grams: { type: [number, 'null'] }
+
+    ChangedField:
+      oneOf:
+        - type: object
+          required: [name, from, to]
+          properties:
+            name: { const: amount }
+            from: { oneOf: [{ $ref: '#/components/schemas/ChangedAmount' }, { type: 'null' }] }
+            to: { oneOf: [{ $ref: '#/components/schemas/ChangedAmount' }, { type: 'null' }] }
+            grams_delta: { type: [number, 'null'], description: diff_type が modified のときだけ入る }
+        - type: object
+          required: [name, from, to]
+          properties:
+            name: { const: servings }
+            from: { type: [integer, 'null'] }
+            to: { type: [integer, 'null'] }
+        - type: object
+          required: [name, from, to]
+          properties:
+            name: { const: sort_order }
+            from: { type: integer }
+            to: { type: integer }
+        - type: object
+          required: [name, from, to]
+          properties:
+            name: { enum: [title, description, thumbnail, name, body, image_url] }
+            from: { type: [string, 'null'] }
+            to: { type: [string, 'null'] }
+
+    ChangeRow:
+      type: object
+      required: [diff_type, subject, fields]
+      properties:
+        diff_type: { enum: [added, modified, removed] }
+        subject:
+          description: 変わった材料か手順。diff_type が modified のときだけ入る
+          oneOf:
+            - type: object
+              required: [kind, name]
+              properties:
+                kind: { const: ingredient }
+                name: { type: string }
+            - type: object
+              required: [kind, number]
+              properties:
+                kind: { const: step }
+                number: { type: integer }
+            - type: 'null'
+        fields: { type: array, items: { $ref: '#/components/schemas/ChangedField' } }
+
+    ChangeSection:
+      type: object
+      required: [section, rows]
+      properties:
+        section: { enum: [info, tools, ingredients, steps] }
+        rows: { type: array, items: { $ref: '#/components/schemas/ChangeRow' } }
+
+    CommitDetail:
+      allOf:
+        - $ref: '#/components/schemas/Commit'
+        - type: object
+          required: [changes, snapshot, nutrition, permissions]
+          properties:
+            changes: { type: array, items: { $ref: '#/components/schemas/ChangeSection' } }
+            snapshot:
+              description: その時点でレシピが無ければ null
+              oneOf: [{ $ref: '#/components/schemas/RecipeSnapshot' }, { type: 'null' }]
+            nutrition: { oneOf: [{ $ref: '#/components/schemas/Nutrition' }, { type: 'null' }] }
+            permissions: { $ref: '#/components/schemas/Permissions' }
+
+    RecipeDetail:
+      allOf:
+        - $ref: '#/components/schemas/Recipe'
+        - type: object
+          required: [tools, ingredients, nutrition, steps, variant, parent, starred, latest_commit]
+          properties:
+            tools: { type: array, items: { type: string } }
+            ingredients: { type: array, items: { $ref: '#/components/schemas/WeighedIngredient' } }
+            nutrition: { $ref: '#/components/schemas/Nutrition' }
+            steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+            variant: { $ref: '#/components/schemas/Variant' }
+            parent:
+              description: 閲覧者が元のレシピを見られなければ null
+              oneOf:
+                - type: object
+                  required: [id, title, owner]
+                  properties:
+                    id: { type: string }
+                    title: { type: string }
+                    owner: { $ref: '#/components/schemas/Person' }
+                - type: 'null'
+            starred: { type: boolean }
+            latest_commit: { oneOf: [{ $ref: '#/components/schemas/Commit' }, { type: 'null' }] }
+
+    FamilyMember:
+      allOf:
+        - $ref: '#/components/schemas/Recipe'
+        - type: object
+          required: [tools, variant, tree_parent_id]
+          properties:
+            tools: { type: array, items: { type: string } }
+            variant: { $ref: '#/components/schemas/Variant' }
+            tree_parent_id: { type: [string, 'null'], description: 閲覧者が見られる中で一番近い祖先 }
+
+    RecipePage:
+      allOf:
+        - $ref: '#/components/schemas/RecipeDetail'
+        - type: object
+          required:
+            - arrangements
+            - other_setup_recipes
+            - serving_variants
+            - pull_requests
+            - open_pull_requests_count
+            - pending_proposal
+            - recent_commits
+            - commits_count
+          properties:
+            arrangements: { type: array, items: { $ref: '#/components/schemas/FamilyMember' } }
+            other_setup_recipes: { type: array, items: { $ref: '#/components/schemas/FamilyMember' } }
+            serving_variants: { type: array, items: { $ref: '#/components/schemas/FamilyMember' } }
+            pull_requests: { type: array, items: { $ref: '#/components/schemas/ReceivedPullRequest' } }
+            open_pull_requests_count: { type: integer }
+            pending_proposal:
+              description: このレシピから出していて、まだ返事の無い提案。オーナー以外には null
+              oneOf: [{ $ref: '#/components/schemas/PullRequest' }, { type: 'null' }]
+            recent_commits: { type: array, items: { $ref: '#/components/schemas/Commit' } }
+            commits_count: { type: integer }
+
+    EditableRecipe:
+      type: object
+      required: [id, title, description, thumbnail, servings, tools, ingredients, steps, visibility, commit_message, expected_head]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        thumbnail: { type: [string, 'null'] }
+        servings: { type: [integer, 'null'] }
+        tools: { type: array, items: { type: string } }
+        ingredients:
+          type: array
+          items:
+            type: object
+            required: [id, name, amount, registered]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              amount: { type: string }
+              registered: { type: boolean, description: 名前が食品の辞書にあるか }
+        steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        visibility:
+          description: オーナー以外には null
+          oneOf: [{ $ref: '#/components/schemas/Visibility' }, { type: 'null' }]
+        commit_message: { type: string }
+        expected_head: { type: [string, 'null'], description: 今の中身のコミット。そのまま保存に送る }
+
+    RecipeToSave:
+      type: object
+      description: 書き換えるときは、送らなかった項目が今のまま残る
+      required: [commit_message]
+      properties:
+        id: { type: [string, 'null'], description: 無いか null なら新しく作る }
+        title: { type: string, minLength: 1, maxLength: 255, description: 新しく作るときは必須 }
+        description: { type: [string, 'null'], description: UTF-8 で65535バイトまで }
+        thumbnail: { type: [string, 'null'], maxLength: 512 }
+        servings: { type: [integer, 'null'], minimum: 1, maximum: 99 }
+        tools: { type: array, maxItems: 30, items: { type: string, minLength: 1, maxLength: 100 } }
+        ingredients:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [name]
+            properties:
+              id: { type: [string, 'null'], description: 無ければ新しい行になる }
+              name: { type: string, maxLength: 255, description: 名前も分量も空の行は捨て、分量だけの行は断る }
+              amount: { type: [string, number, 'null'], maxLength: 100, description: 量と単位をまとめた文字列（"200g"） }
+        steps:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [body]
+            properties:
+              id: { type: [string, 'null'], description: 無ければ新しい行になる }
+              body: { type: string, description: UTF-8 で65535バイトまで。本文も写真も無い行は捨て、写真だけの行は断る }
+              image_url: { type: [string, 'null'], maxLength: 512 }
+        visibility:
+          description: 変えられるのはオーナーだけ。null は今のまま
+          oneOf: [{ $ref: '#/components/schemas/Visibility' }, { type: 'null' }]
+        commit_message: { type: string, minLength: 1, maxLength: 255 }
+        expected_head:
+          type: [string, 'null']
+          maxLength: 64
+          description: 編集を始めたときのコミット。そのあとに中身が変更されていれば 409 で断る。null か省略なら確かめない
+
+    Collaborator:
+      allOf:
+        - $ref: '#/components/schemas/Person'
+        - type: object
+          required: [role, created_at]
+          properties:
+            role: { $ref: '#/components/schemas/CollaboratorRole' }
+            created_at: { type: string, format: date-time }
+
+    PullRequest:
+      type: object
+      required:
+        - id
+        - target_recipe_id
+        - source_recipe_id
+        - title
+        - content
+        - status
+        - merged_commit_hash
+        - created_at
+        - updated_at
+        - merged_at
+        - closed_at
+        - proposer
+        - source_title
+        - target_title
+      properties:
+        id: { type: integer }
+        target_recipe_id: { type: string }
+        source_recipe_id: { type: [string, 'null'], description: 閲覧者が見られなければ null }
+        title: { type: string }
+        content: { type: [string, 'null'], description: 一覧では先頭の200文字 }
+        status: { enum: [open, merged, closed] }
+        merged_commit_hash: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        merged_at: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+        closed_at: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+        proposer: { $ref: '#/components/schemas/Person' }
+        source_title: { type: [string, 'null'], description: 閲覧者が見られなければ null }
+        target_title: { type: [string, 'null'], description: 閲覧者が見られなければ null }
+
+    ReceivedPullRequest:
+      allOf:
+        - $ref: '#/components/schemas/PullRequest'
+        - type: object
+          required: [proposer]
+          properties:
+            proposer:
+              allOf:
+                - $ref: '#/components/schemas/Person'
+                - type: object
+                  required: [stats]
+                  properties:
+                    stats: { $ref: '#/components/schemas/UserStats' }
+
+    PullRequestDetail:
+      allOf:
+        - $ref: '#/components/schemas/ReceivedPullRequest'
+        - type: object
+          required: [changes, nutrition, source_head, thread, permissions]
+          properties:
+            changes:
+              description: 返事待ちでなければ null
+              oneOf:
+                - { type: array, items: { $ref: '#/components/schemas/ChangeSection' } }
+                - type: 'null'
+            nutrition:
+              description: 取り込む前と後の塩分と糖質。返事待ちでないか、取り込み先を見られなければ null
+              oneOf:
+                - type: object
+                  required: [before, after, delta]
+                  properties:
+                    before: { $ref: '#/components/schemas/Nutrition' }
+                    after: { $ref: '#/components/schemas/Nutrition' }
+                    delta:
+                      type: object
+                      required: [salt, sugar]
+                      properties:
+                        salt: { type: number }
+                        sugar: { type: number }
+                - type: 'null'
+            source_head: { type: [string, 'null'], description: 取り込むときに expected_head として送る }
+            thread: { type: array, items: { $ref: '#/components/schemas/ThreadEntry' } }
+            permissions:
+              type: object
+              required: [merge, close, comment]
+              properties:
+                merge: { type: boolean }
+                close: { type: boolean }
+                comment: { type: boolean }
+
+    Comment:
+      type: object
+      required: [id, body, created_at, author]
+      properties:
+        id: { type: integer }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        author: { $ref: '#/components/schemas/Person' }
+
+    ThreadEntry:
+      oneOf:
+        - type: object
+          required: [kind, occurred_at, comment]
+          properties:
+            kind: { const: comment }
+            occurred_at: { type: string, format: date-time }
+            comment: { $ref: '#/components/schemas/Comment' }
+        - type: object
+          required: [kind, occurred_at, commit]
+          properties:
+            kind: { const: update }
+            occurred_at: { type: string, format: date-time }
+            commit: { $ref: '#/components/schemas/Commit' }
+
+    MyRecipes:
+      type: object
+      required: [public_recipes, private_recipes, shared_recipes]
+      properties:
+        public_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+        private_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+        shared_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+
+    SearchResults:
+      type: object
+      required: [recipes, users]
+      properties:
+        recipes:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Recipe'
+              - type: object
+                required: [missing_tools]
+                properties:
+                  missing_tools:
+                    type: array
+                    description: 探した器具のうち、このレシピが使わないもの
+                    items: { type: string }
+        users: { type: array, items: { $ref: '#/components/schemas/Person' } }
+
+    HomePage:
+      type: object
+      required: [arrange_suggestions, feed_events, active_recipes, popular_recipes]
+      properties:
+        arrange_suggestions: { type: array, items: { $ref: '#/components/schemas/ArrangeSuggestion' } }
+        feed_events: { type: array, items: { $ref: '#/components/schemas/FeedEvent' } }
+        active_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+        popular_recipes: { type: array, items: { $ref: '#/components/schemas/Recipe' } }
+
+    ArrangeSuggestion:
+      type: object
+      required: [recipe, reason, prefecture, last_viewed_at, latest_arrangement]
+      properties:
+        recipe: { $ref: '#/components/schemas/Recipe' }
+        reason: { enum: [nearby, nationwide, seen_long_ago] }
+        prefecture: { type: [string, 'null'] }
+        last_viewed_at: { oneOf: [{ type: string, format: date-time }, { type: 'null' }] }
+        latest_arrangement:
+          description: 閲覧者がこのレシピから作った、一番新しいアレンジ
+          oneOf:
+            - type: object
+              required: [id, title]
+              properties:
+                id: { type: string }
+                title: { type: string }
+            - type: 'null'
+
+    FeedEvent:
+      type: object
+      required: [id, kind, message, feed_note, commit, created_at, actor, recipe]
+      properties:
+        id: { type: integer }
+        kind: { enum: [create, update, arrange, merge, restore] }
+        message: { type: string }
+        feed_note: { type: [string, 'null'] }
+        commit: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/Person' }
+        recipe:
+          type: object
+          required: [id, title, thumbnail]
+          properties:
+            id: { type: string }
+            title: { type: string }
+            thumbnail: { type: [string, 'null'] }

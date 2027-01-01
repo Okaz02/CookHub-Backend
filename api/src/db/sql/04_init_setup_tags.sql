@@ -2,7 +2,7 @@ USE cookhub;
 
 -- Every equipment (器具) name anyone has used, offered as tag suggestions.
 -- kind is always 'tool'; heat sources were folded into tools.
--- The rows inserted here are the defaults; new names are added when recipes or kitchens are saved.
+-- The rows inserted here are the defaults; new names are added when recipes are saved.
 CREATE TABLE setup_tags (
     id         INT                    NOT NULL AUTO_INCREMENT,
     kind       ENUM('heat', 'tool')   NOT NULL,

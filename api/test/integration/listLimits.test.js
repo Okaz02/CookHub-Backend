@@ -30,11 +30,8 @@ test('一覧・プロフィール・候補の読み取りの上限', { skip }, a
         {
             name: 'recipe-list',
             max: 60,
-            open: ['/recipes/home', '/recipes/popular', '/recipes/active'],
-            signedIn: [
-                '/recipes/feed', '/recipes/mine', '/recipes/shared', '/recipes/pull-requests/mine',
-                '/recipes/pull-requests/received', `/recipes/${recipe.id}/edit`
-            ]
+            open: ['/recipes/home'],
+            signedIn: ['/recipes/mine', `/recipes/${recipe.id}/edit`]
         },
         {
             name: 'user-read',

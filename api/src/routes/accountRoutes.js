@@ -1,13 +1,14 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
-const { loginAccount, logoutAccount } = require('../services/accountService');
 const {
     requestRegistration,
     verifyRegistration,
     requestPasswordReset,
-    resetPassword
-} = require('../services/emailVerificationService');
+    resetPassword,
+    loginAccount,
+    logoutAccount
+} = require('../services/accountService');
 const { byAccountOrNetwork, byNetwork } = require('../utils/rateLimitKeys');
 const { isWebClient, setSessionCookie, clearSessionCookie } = require('../utils/sessionCookie');
 

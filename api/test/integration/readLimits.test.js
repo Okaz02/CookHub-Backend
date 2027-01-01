@@ -22,10 +22,7 @@ test('読み取りの上限', { skip }, async (t) => {
         `/recipes/${recipe.id}/family`,
         `/recipes/${recipe.id}/commits`,
         `/recipes/${recipe.id}/commits/${recipe.latest_commit.sha}`,
-        `/recipes/${recipe.id}/port`,
-        `/recipes/${recipe.id}/pull-requests`,
         `/recipes/${proposal.id}/pull-request`,
-        `/recipes/${proposal.id}/pull-request/comments`,
         `/recipes/${recipe.id}/collaborators`
     ];
     const searchPath = `/recipes/search?q=${encodeURIComponent('肉')}`;

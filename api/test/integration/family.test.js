@@ -31,14 +31,20 @@ test('家系図', { skip }, async (t) => {
         assert.ok(nodes.every((node) => node.description.length === 200));
     });
 
-    await t.test('家系図は2000件、詳細は近い500件で打ち切る', async () => {
+    await t.test('家系図は2000件で打ち切り、詳細のアレンジは30件ずつ返す', async () => {
         await insertFamily(10_000, FLAT_FORKS + 1, () => 10_000);
         const last = publicIdOf(10_000 + FLAT_FORKS);
         const family = await get(`/recipes/${last}/family`);
         assert.deepEqual([family.nodes.length, family.truncated], [2000, true]);
         assert.ok(family.nodes.some((node) => node.id === last));
-        const detail = await get(`/recipes/${publicIdOf(10_000)}`);
-        assert.equal(detail.arrangements.length, 499);
-        assert.equal(detail.arrangements_count, FLAT_FORKS);
+        const path = `/recipes/${publicIdOf(10_000)}`;
+        const detail = (await app.call('GET', path)).body;
+        assert.deepEqual([detail.data.arrangements.length, detail.has_more.arrangements, detail.totals.arrangements], [30, true, 1999]);
+        assert.equal(detail.data.arrangements_count, FLAT_FORKS);
+        const secondPart = (await app.call('GET', `${path}?list=arrangements&offset=30`)).body;
+        assert.deepEqual(Object.keys(secondPart.data), ['arrangements']);
+        assert.equal(new Set([...detail.data.arrangements, ...secondPart.data.arrangements].map((node) => node.id)).size, 60);
+        const lastPart = (await app.call('GET', `${path}?list=arrangements&offset=1980`)).body;
+        assert.deepEqual([lastPart.data.arrangements.length, lastPart.has_more.arrangements], [19, false]);
     });
 });

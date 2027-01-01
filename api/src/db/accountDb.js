@@ -2,6 +2,7 @@ const { pool } = require('./pool');
 const { withTransaction } = require('./transaction');
 const { uploadedImageOrNull } = require('../utils/imageUrl');
 const { comparableUsername } = require('../utils/comparableUsername');
+const { containsPattern } = require('../utils/containsPattern');
 
 const ACCOUNT_COLUMNS = 'a.user_id, a.username, a.email, a.avatar_url, a.bio, a.is_active, a.created_at, a.updated_at';
 
@@ -79,6 +80,50 @@ async function replacePassword(connection, userId, passwordHash) {
     await connection.execute('DELETE FROM auth_tokens WHERE user_id = ?', [userId]);
 }
 
+async function insertPendingRegistration({ registrationIdHash, codeHash, username, email, passwordHash, ttlMinutes }) {
+    await pool.execute('DELETE FROM pending_registrations WHERE expires_at <= NOW()');
+    await pool.execute(
+        `INSERT INTO pending_registrations (registration_id_hash, code_hash, username, email, password_hash, expires_at)
+         VALUES (?, ?, ?, ?, ?, NOW() + INTERVAL ? MINUTE)`,
+        [registrationIdHash, codeHash, username, email, passwordHash, ttlMinutes]
+    );
+}
+
+async function getPendingRegistration(registrationIdHash, codeHash) {
+    const [rows] = await pool.execute(
+        `SELECT username, email, password_hash
+         FROM pending_registrations
+         WHERE registration_id_hash = ? AND code_hash = ? AND expires_at > NOW()`,
+        [registrationIdHash, codeHash]
+    );
+    return rows[0] ?? null;
+}
+
+async function deletePendingRegistration(registrationIdHash) {
+    await pool.execute('DELETE FROM pending_registrations WHERE registration_id_hash = ?', [registrationIdHash]);
+}
+
+async function replacePasswordReset({ resetIdHash, codeHash, userId, ttlMinutes }) {
+    await pool.execute('DELETE FROM password_resets WHERE user_id = ? OR expires_at <= NOW()', [userId]);
+    await pool.execute(
+        `INSERT INTO password_resets (reset_id_hash, code_hash, user_id, expires_at)
+         VALUES (?, ?, ?, NOW() + INTERVAL ? MINUTE)`,
+        [resetIdHash, codeHash, userId, ttlMinutes]
+    );
+}
+
+async function takePasswordResetUserId(connection, resetIdHash, codeHash) {
+    const [rows] = await connection.execute(
+        'SELECT user_id FROM password_resets WHERE reset_id_hash = ? AND code_hash = ? AND expires_at > NOW()',
+        [resetIdHash, codeHash]
+    );
+    if (!rows[0]) {
+        return null;
+    }
+    await connection.execute('DELETE FROM password_resets WHERE user_id = ?', [rows[0].user_id]);
+    return rows[0].user_id;
+}
+
 async function insertAccessToken(userId, name, tokenHash, ttlDays) {
     await pool.execute(
         `INSERT INTO auth_tokens (user_id, name, token_hash, expires_at)
@@ -97,23 +142,22 @@ async function deleteExpiredAccessTokens(userId) {
 
 async function getAccountByTokenHash(tokenHash) {
     const [rows] = await pool.execute(
-        `SELECT ${ACCOUNT_COLUMNS}
+        `SELECT ${ACCOUNT_COLUMNS},
+                (t.last_used_at IS NULL OR t.last_used_at < NOW() - INTERVAL ${TOKEN_TOUCH_INTERVAL_HOURS} HOUR) AS is_touch_due
          FROM auth_tokens t
          JOIN accounts a ON a.user_id = t.user_id
          WHERE t.token_hash = ? AND t.expires_at > NOW()`,
         [tokenHash]
     );
-    return rows[0] ? withoutExternalAvatar(rows[0]) : null;
+    if (!rows[0]) {
+        return null;
+    }
+    const { is_touch_due: isTouchDue, ...account } = rows[0];
+    return { account: withoutExternalAvatar(account), isTouchDue: Boolean(isTouchDue) };
 }
 
 async function touchAccessToken(tokenHash) {
-    await pool.execute(
-        `UPDATE auth_tokens
-         SET last_used_at = NOW()
-         WHERE token_hash = ?
-           AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL ${TOKEN_TOUCH_INTERVAL_HOURS} HOUR)`,
-        [tokenHash]
-    );
+    await pool.execute('UPDATE auth_tokens SET last_used_at = NOW() WHERE token_hash = ?', [tokenHash]);
 }
 
 const PROFILE_FIELDS = ['avatar_url', 'bio'];
@@ -139,8 +183,10 @@ async function listAccountStats(userIds, viewerId = null) {
             (SELECT COUNT(*) FROM recipes WHERE owner_id = a.user_id AND visibility = 'public' AND parent_recipe_id IS NOT NULL) AS arrangements_count,
             (SELECT COUNT(*) FROM recipe_stars s JOIN recipes r ON r.recipe_id = s.recipe_id
               WHERE r.owner_id = a.user_id AND r.visibility = 'public') AS stars_received,
-            (SELECT COUNT(*) FROM account_follows WHERE followee_id = a.user_id) AS followers_count,
-            (SELECT COUNT(*) FROM account_follows WHERE follower_id = a.user_id) AS following_count,
+            (SELECT COUNT(*) FROM account_follows f JOIN accounts follower ON follower.user_id = f.follower_id
+              WHERE f.followee_id = a.user_id AND follower.is_active) AS followers_count,
+            (SELECT COUNT(*) FROM account_follows f JOIN accounts followee ON followee.user_id = f.followee_id
+              WHERE f.follower_id = a.user_id AND followee.is_active) AS following_count,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'merged') AS proposals_merged,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'closed') AS proposals_closed,
             (SELECT COUNT(*) FROM recipe_pull_requests WHERE user_id = a.user_id AND status = 'open') AS proposals_open,
@@ -170,14 +216,13 @@ async function setFollow(followerId, followeeId, following) {
 }
 
 async function searchAccounts(query, limit) {
-    const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url
          FROM accounts a
-         WHERE a.is_active AND a.username LIKE ?
-         ORDER BY a.username = ? DESC, a.username
+         WHERE a.is_active AND LOWER(a.username) LIKE ?
+         ORDER BY LOWER(a.username) = LOWER(?) DESC, a.username
          LIMIT ?`,
-        [pattern, query, limit]
+        [containsPattern(query), query, limit]
     );
     return rows.map(withoutExternalAvatar);
 }
@@ -229,28 +274,26 @@ async function deleteKitchen(userId, kitchenId) {
     return result.affectedRows > 0;
 }
 
-const MAX_LISTED_CONNECTIONS = 1000;
-
-async function listFollowing(userId) {
+async function listFollowing(userId, { offset, limit }) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.followee_id
          WHERE f.follower_id = ? AND a.is_active
-         ORDER BY f.created_at DESC
-         LIMIT ?`,
-        [userId, MAX_LISTED_CONNECTIONS]
+         ORDER BY f.created_at DESC, a.user_id DESC
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows.map(withoutExternalAvatar);
 }
 
-async function listFollowers(userId) {
+async function listFollowers(userId, { offset, limit }) {
     const [rows] = await pool.query(
         `SELECT a.user_id, a.username, a.avatar_url, a.bio
          FROM account_follows f JOIN accounts a ON a.user_id = f.follower_id
          WHERE f.followee_id = ? AND a.is_active
-         ORDER BY f.created_at DESC
-         LIMIT ?`,
-        [userId, MAX_LISTED_CONNECTIONS]
+         ORDER BY f.created_at DESC, a.user_id DESC
+         LIMIT ? OFFSET ?`,
+        [userId, limit, offset]
     );
     return rows.map(withoutExternalAvatar);
 }
@@ -260,7 +303,11 @@ module.exports = {
     isUsernameOrEmailTaken,
     getLoginAccountByEmail,
     replacePassword,
-    getAccountById,
+    insertPendingRegistration,
+    getPendingRegistration,
+    deletePendingRegistration,
+    replacePasswordReset,
+    takePasswordResetUserId,
     updateProfileFields,
     listAccountStats,
     getAccountStats,

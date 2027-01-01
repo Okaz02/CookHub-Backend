@@ -20,7 +20,7 @@ test('変更履歴', { skip }, async (t) => {
     });
 
     await t.test('作成・編集・取り込みの履歴が新しい順に並び、ほかのレシピの変更は混ざらない', async () => {
-        const recipe = await app.save(tanaka, { title: '肉じゃが', description: 'a' });
+        const recipe = await app.save(tanaka, { title: '肉じゃが', description: 'a', commit_message: 'はじめて作った' });
         await app.save(tanaka, { id: recipe.id, title: '肉じゃが', description: 'b', commit_message: '説明を直す' });
         const fork = await app.fork(impostor, recipe.id, { visibility: 'public' });
         await app.save(impostor, { id: fork.id, title: '肉じゃが', servings: 4, commit_message: '4人分' });
@@ -37,7 +37,7 @@ test('変更履歴', { skip }, async (t) => {
                 ['提案を取り込み: 4人分に（x)tanakaさん）', 'tanaka'],
                 ['提案: 4人分に', 'x)tanaka'],
                 ['説明を直す', 'tanaka'],
-                ['レシピを作成: 肉じゃが', 'tanaka']
+                ['はじめて作った', 'tanaka']
             ]
         );
         assert.deepEqual((await commitsOf(fork.id)).map((commit) => commit.author.username), ['x)tanaka', 'x)tanaka']);
