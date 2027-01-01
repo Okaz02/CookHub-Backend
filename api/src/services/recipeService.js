@@ -944,8 +944,10 @@ async function createCheckedComment(userId, prId, payload = {}) {
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
     const { commit_message, expected_head } = v.parse(mergeSchema, payload);
-    const { pullRequest } = await requireViewablePullRequest(prId, userId);
-    await requireAdmin(pullRequest.target_recipe_id, userId, 'に提案を取り込む');
+    const { pullRequest, isTargetOwner } = await requireViewablePullRequest(prId, userId);
+    if (!isTargetOwner) {
+        throw httpError(403, 'このレシピに提案を取り込む権限がありません');
+    }
     if (pullRequest.status !== 'open') {
         throw httpError(409, 'このプルリクエストは既に対応済みです');
     }
@@ -976,8 +978,8 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
 }
 
 async function closeCheckedPullRequest(userId, prId) {
-    const { pullRequest } = await requireViewablePullRequest(prId, userId);
-    if (pullRequest.target_owner_id !== userId && pullRequest.user_id !== userId) {
+    const { pullRequest, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, userId);
+    if (!isTargetOwner && !isProposer) {
         throw httpError(403, 'このプルリクエストを見送る権限がありません');
     }
     if (!await recipeDb.closePullRequest(pullRequest)) {
