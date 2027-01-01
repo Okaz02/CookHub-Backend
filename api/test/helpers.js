@@ -1,7 +1,12 @@
+const assert = require('assert/strict');
 const path = require('path');
+const { spawn } = require('child_process');
 const { once } = require('events');
+const express = require('express');
+const OpenApiValidator = require('express-openapi-validator');
 
 process.env.DOTENV_CONFIG_QUIET = 'true';
+process.env.RATE_LIMIT_DISABLED = 'true';
 
 const SRC = path.join(__dirname, '..', 'src');
 
@@ -14,21 +19,22 @@ function loadModule(relativePath) {
     return require(path.join(SRC, relativePath));
 }
 
-function memoryRateLimitDb() {
-    const hits = new Map();
-    return {
-        incrementRateLimitHit: async (bucketKey, windowStart) => {
-            const key = `${bucketKey}:${windowStart}`;
-            hits.set(key, (hits.get(key) ?? 0) + 1);
-            return hits.get(key);
-        },
-        deleteExpiredRateLimitHits: async () => {}
-    };
+const UNDECODABLE_PATH = /%ff/;
+
+function collectSpecMismatches(mismatches) {
+    return OpenApiValidator.middleware({
+        apiSpec: path.join(__dirname, '..', 'openapi.yaml'),
+        ignorePaths: UNDECODABLE_PATH,
+        validateRequests: false,
+        validateSecurity: false,
+        fileUploader: false,
+        validateResponses: { onError: (error, body, req) => mismatches.push(`${req.method} ${req.originalUrl}: ${error.message}`) }
+    });
 }
 
 async function startApp() {
-    const app = loadModule('app.js');
-    const server = app.listen(0, '127.0.0.1');
+    const specMismatches = [];
+    const server = express().use(collectSpecMismatches(specMismatches), loadModule('app.js')).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -42,34 +48,27 @@ async function startApp() {
             },
             body: body === undefined ? undefined : JSON.stringify(body)
         });
-        return { status: res.status, headers: res.headers, body: await res.json() };
+        const answer = { status: res.status, body: await res.json() };
+        assert.deepEqual(specMismatches.splice(0), []);
+        return answer;
     }
 
-    return {
-        call,
-        close: () => new Promise((resolve) => server.close(resolve))
-    };
+    async function close() {
+        await new Promise((resolve) => server.close(resolve));
+        assert.deepEqual(specMismatches.splice(0), []);
+    }
+
+    return { url: base, call, close };
 }
 
-const OWNER_TOKEN = 'a'.repeat(40);
-const OTHER_TOKEN = 'b'.repeat(40);
-
-function mockSessions(extra = {}) {
-    mockModule('services/accountService.js', {
-        getAccountBySession: async (token) => ({ user_id: token === OWNER_TOKEN ? 10 : 20, username: 'u' }),
-        registerAccount: async () => ({ user_id: 1 }),
-        loginAccount: async () => ({ user_id: 1 }),
-        logoutAccount: async () => ({ ok: true }),
-        ...extra
+async function startServerProcess() {
+    const server = spawn(process.execPath, ['server.js'], {
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }
     });
+    const [line] = await once(server.stdout, 'data');
+    const port = Number(/port (\d+)/.exec(line)[1]);
+    return { process: server, port, exited: once(server, 'exit') };
 }
 
-module.exports = {
-    mockModule,
-    loadModule,
-    memoryRateLimitDb,
-    startApp,
-    mockSessions,
-    OWNER_TOKEN,
-    OTHER_TOKEN
-};
+module.exports = { mockModule, loadModule, startApp, startServerProcess };

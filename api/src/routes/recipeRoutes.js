@@ -1,146 +1,91 @@
 const express = require('express');
-const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
+const rateLimit = require('../middleware/rateLimit');
 const validateParams = require('../middleware/validateParams');
-const { recipeParamsSchema, commitParamsSchema } = require('../schemas/recipeSchemas');
 const {
-    searchRecipesByStars,
-    createRecipe,
-    forkCheckedRecipe,
-    searchRecipesByCurrentUser,
-    getCheckedRecipeDetail,
-    getCheckedRecipeCommits,
-    getCheckedRecipeCommit,
-    getCheckedRecipeFamily,
-    updateCheckedRecipe,
-    restoreCheckedRecipe,
-    deleteCheckedRecipe,
-    setCheckedRecipeStar,
-    createCheckedPullRequest,
-    listCheckedPullRequests,
-    listPullRequestsByCurrentUser,
-    getCheckedPullRequest,
-    mergeCheckedPullRequest,
-    closeCheckedPullRequest,
-    createCheckedIssue
-} = require('../services/recipeService');
+    recipeParamsSchema,
+    pullRequestParamsSchema,
+    commitParamsSchema,
+    collaboratorParamsSchema
+} = require('../schemas/recipeSchemas');
+const recipeDb = require('../db/recipeDb');
+const { httpError } = require('../utils/httpError');
+const { byAccount, byAccountOrNetwork } = require('../utils/rateLimitKeys');
+const service = require('../services/recipeService');
 
 const router = express.Router();
 
-router.post('/', requireAuth, asyncHandler(async (req, res) => {
-    const result = await createRecipe(req.account.user_id, req.body);
-    res.status(201).json(result);
-}));
+// Turns the public :id into the internal recipe_id the services work with.
+async function resolveRecipe(req, res, next) {
+    const recipeId = await recipeDb.getRecipeIdByPublicId(req.params.id);
+    if (recipeId == null) {
+        throw httpError(404, 'レシピが見つかりません');
+    }
+    req.params = { ...req.params, id: recipeId };
+    next();
+}
 
-router.get('/mine', requireAuth, asyncHandler(async (req, res) => {
-    const result = await searchRecipesByCurrentUser(req.account.user_id);
-    res.status(200).json(result);
-}));
+const ONE_MINUTE = 60 * 1000;
+const ONE_HOUR = 60 * ONE_MINUTE;
+const recipeWriteLimit = rateLimit({ name: 'recipe-write', windowMs: ONE_HOUR, max: 300, key: byAccount });
+const recipePostLimit = rateLimit({ name: 'recipe-post', windowMs: ONE_HOUR, max: 120, key: byAccount });
+const recipeMarkLimit = rateLimit({ name: 'recipe-mark', windowMs: ONE_HOUR, max: 600, key: byAccount });
+const recipeReadLimit = rateLimit({ name: 'recipe-read', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
+const recipeSearchLimit = rateLimit({ name: 'recipe-search', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
+const recipeSuggestLimit = rateLimit({ name: 'recipe-suggest', windowMs: ONE_MINUTE, max: 120, key: byAccountOrNetwork });
+const recipeListLimit = rateLimit({ name: 'recipe-list', windowMs: ONE_MINUTE, max: 60, key: byAccountOrNetwork });
 
-router.get('/trend', optionalAuth, asyncHandler(async (req, res) => {
-    const result = await searchRecipesByStars(req.account?.user_id);
-    res.status(200).json(result);
-}));
+const byId = [validateParams(recipeParamsSchema), resolveRecipe];
+const byCommit = [validateParams(commitParamsSchema), resolveRecipe];
+const byCollaborator = [validateParams(collaboratorParamsSchema), resolveRecipe];
+const byPullRequest = validateParams(pullRequestParamsSchema);
 
-router.get('/pull-requests/mine', requireAuth, asyncHandler(async (req, res) => {
-    const result = await listPullRequestsByCurrentUser(req.account.user_id);
-    res.status(200).json(result);
-}));
+function respond(status, handler) {
+    return async (req, res) => {
+        res.status(status).json(await handler(req, req.account?.user_id ?? null));
+    };
+}
 
-router.get('/:id', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await getCheckedRecipeDetail(id, req.account?.user_id);
-    res.status(200).json(result);
-}));
+router.put('/', requireAuth, recipeWriteLimit, respond(200, (req, userId) => service.saveRecipe(userId, req.body)));
+router.get('/home', optionalAuth, recipeListLimit, respond(200, (req, userId) => service.getHomeSections(userId, req.ip, req.query)));
+router.get('/search', optionalAuth, recipeSearchLimit, respond(200, (req, userId) => service.searchRecipes(req.query, userId)));
+router.get('/setup-tags', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.listSetupTags(req.query)));
+router.get('/ingredients', optionalAuth, recipeSuggestLimit, respond(200, (req) => service.recognizeIngredient(req.query)));
+router.get('/mine', requireAuth, recipeListLimit, respond(200, (req, userId) => service.listMyRecipes(userId, req.query)));
 
-router.get('/:id/commits', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await getCheckedRecipeCommits(id, req.account?.user_id);
-    res.status(200).json(result);
-}));
+router.get('/:id', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeDetail(req.params.id, userId, req.query)));
+router.get('/:id/edit', requireAuth, recipeListLimit, byId, respond(200, (req, userId) => service.getCheckedEditableRecipe(req.params.id, userId)));
+router.delete('/:id', requireAuth, recipeWriteLimit, byId, respond(200, (req, userId) => service.deleteCheckedRecipe(userId, req.params.id)));
 
-router.get('/:id/commits/:commitId', validateParams(commitParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id, commitId } = req.params;
-    const result = await getCheckedRecipeCommit(id, commitId, req.account?.user_id);
-    res.status(200).json(result);
-}));
+router.get('/:id/commits', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeCommits(req.params.id, userId, req.query)));
+router.get('/:id/commits/:commitId', optionalAuth, recipeReadLimit, byCommit, respond(200, (req, userId) => (
+    service.getCheckedRecipeCommit(req.params.id, req.params.commitId, userId)
+)));
+router.post('/:id/commits/:commitId/restore', requireAuth, recipeWriteLimit, byCommit, respond(200, (req, userId) => (
+    service.restoreCheckedRecipe(userId, req.params.id, req.params.commitId)
+)));
 
-router.post('/:id/commits/:commitId/restore', validateParams(commitParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id, commitId } = req.params;
-    const result = await restoreCheckedRecipe(req.account.user_id, id, commitId, req.body);
-    res.status(200).json(result);
-}));
+router.get('/:id/family', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeFamily(req.params.id, userId)));
+router.post('/:id/star', requireAuth, recipeMarkLimit, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, true)));
+router.delete('/:id/star', requireAuth, recipeMarkLimit, byId, respond(200, (req, userId) => service.setCheckedRecipeStar(userId, req.params.id, false)));
 
-router.get('/:id/family', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await getCheckedRecipeFamily(id, req.account?.user_id);
-    res.status(200).json(result);
-}));
+router.get('/:id/collaborators', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.listCheckedCollaborators(req.params.id, userId)));
+router.post('/:id/collaborators', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.addCheckedCollaborator(userId, req.params.id, req.body)));
+router.patch('/:id/collaborators/:userId', requireAuth, recipeMarkLimit, byCollaborator, respond(200, (req, userId) => (
+    service.setCheckedCollaboratorRole(userId, req.params.id, req.params.userId, req.body)
+)));
+router.delete('/:id/collaborators/:userId', requireAuth, recipeMarkLimit, byCollaborator, respond(200, (req, userId) => (
+    service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
+)));
 
-router.post('/:id/star', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await setCheckedRecipeStar(req.account.user_id, id, true);
-    res.status(200).json(result);
-}));
+router.post('/:id/fork', requireAuth, recipeWriteLimit, byId, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id)));
 
-router.delete('/:id/star', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await setCheckedRecipeStar(req.account.user_id, id, false);
-    res.status(200).json(result);
-}));
-
-router.post('/:id/fork', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await forkCheckedRecipe(req.account.user_id, id, req.body);
-    res.status(201).json(result);
-}));
-
-router.post('/:id/issue/create', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await createCheckedIssue(req.account.user_id, id, req.body);
-    res.status(201).json(result);
-}));
-
-router.get('/:id/pull-requests', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await listCheckedPullRequests(id, req.account?.user_id);
-    res.status(200).json(result);
-}));
-
-router.post('/:id/pull-request/create', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await createCheckedPullRequest(req.account.user_id, id, req.body);
-    res.status(201).json(result);
-}));
-
-router.get('/:id/pull-request', validateParams(recipeParamsSchema), optionalAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await getCheckedPullRequest(id, req.account?.user_id);
-    res.status(200).json(result);
-}));
-
-router.post('/:id/pull-request/merge', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await mergeCheckedPullRequest(req.account.user_id, id, req.body);
-    res.status(200).json(result);
-}));
-
-router.post('/:id/pull-request/close', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await closeCheckedPullRequest(req.account.user_id, id, req.body);
-    res.status(200).json(result);
-}));
-
-router.patch('/:id', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await updateCheckedRecipe(req.account.user_id, id, req.body);
-    res.status(200).json(result);
-}));
-
-router.delete('/:id', validateParams(recipeParamsSchema), requireAuth, asyncHandler(async (req, res) => {
-    const { id } = req.params;
-    const result = await deleteCheckedRecipe(req.account.user_id, id);
-    res.status(200).json(result);
-}));
+router.post('/:id/pull-request/create', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
+router.get('/:id/pull-request', optionalAuth, recipeReadLimit, byPullRequest, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));
+router.post('/:id/pull-request/merge', requireAuth, recipeWriteLimit, byPullRequest, respond(200, (req, userId) => service.mergeCheckedPullRequest(userId, req.params.id, req.body)));
+router.post('/:id/pull-request/comments', requireAuth, recipePostLimit, byPullRequest, respond(201, (req, userId) => (
+    service.createCheckedComment(userId, req.params.id, req.body)
+)));
+router.post('/:id/pull-request/close', requireAuth, recipeMarkLimit, byPullRequest, respond(200, (req, userId) => service.closeCheckedPullRequest(userId, req.params.id)));
 
 module.exports = router;

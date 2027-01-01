@@ -1,17 +1,25 @@
+const crypto = require('crypto');
 const { pool } = require('./pool');
 
-async function incrementRateLimitHit(bucketKey, windowStart, expiresAt) {
-    await pool.execute(
-        `INSERT INTO rate_limit_hits (bucket_key, window_start, hit_count, expires_at)
-         VALUES (?, ?, 1, ?)
-         ON DUPLICATE KEY UPDATE hit_count = hit_count + 1`,
-        [bucketKey, windowStart, expiresAt]
-    );
+async function countRateLimitHits(bucketKey, windowStart) {
     const [rows] = await pool.execute(
-        'SELECT hit_count FROM rate_limit_hits WHERE bucket_key = ? AND window_start = ?',
+        'SELECT COUNT(*) AS hits FROM rate_limit_hits WHERE bucket_key = ? AND window_start = ?',
         [bucketKey, windowStart]
     );
-    return rows[0]?.hit_count ?? 1;
+    return Number(rows[0].hits);
+}
+
+async function insertRateLimitHit(bucketKey, windowStart, expiresAt) {
+    const hitId = crypto.randomUUID();
+    await pool.execute(
+        'INSERT INTO rate_limit_hits (hit_id, bucket_key, window_start, expires_at) VALUES (?, ?, ?, ?)',
+        [hitId, bucketKey, windowStart, expiresAt]
+    );
+    return hitId;
+}
+
+async function deleteRateLimitHit(hitId) {
+    await pool.execute('DELETE FROM rate_limit_hits WHERE hit_id = ?', [hitId]);
 }
 
 async function deleteExpiredRateLimitHits(now) {
@@ -19,6 +27,8 @@ async function deleteExpiredRateLimitHits(now) {
 }
 
 module.exports = {
-    incrementRateLimitHit,
+    countRateLimitHits,
+    insertRateLimitHit,
+    deleteRateLimitHit,
     deleteExpiredRateLimitHits
 };
