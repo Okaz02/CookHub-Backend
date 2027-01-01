@@ -382,22 +382,13 @@ async function createRecipe(ownerId, { visibility, ...recipeContent }, message) 
 }
 
 // servings and ingredients, when given, replace the copied ones (a port to another number of people).
-async function forkRecipe(ownerId, parentRecipeId, { title, visibility, servings = null, ingredients = null }, message) {
+async function forkRecipe(ownerId, parentRecipeId, message) {
     const { result: recipeId, commit } = await withVersionedTransaction(ownerId, message, async (connection) => {
         const [result] = await connection.query(
-            'INSERT INTO recipes (public_id, owner_id, parent_recipe_id, visibility) VALUES (?, ?, ?, ?)',
-            [generatePublicId(), ownerId, parentRecipeId, visibility]
+            "INSERT INTO recipes (public_id, owner_id, parent_recipe_id, visibility) VALUES (?, ?, ?, 'private')",
+            [generatePublicId(), ownerId, parentRecipeId]
         );
         await content.copyContent(connection, parentRecipeId, result.insertId);
-        if (title) {
-            await connection.query('UPDATE recipe_contents SET title = ? WHERE recipe_id = ?', [title, result.insertId]);
-        }
-        if (servings != null) {
-            await connection.query('UPDATE recipe_contents SET servings = ? WHERE recipe_id = ?', [servings, result.insertId]);
-        }
-        if (ingredients) {
-            await content.writeIngredients(connection, result.insertId, ingredients);
-        }
         return result.insertId;
     }, {
         afterCommit: async (connection, forkId, forkCommit) => {

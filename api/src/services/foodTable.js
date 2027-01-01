@@ -140,9 +140,8 @@ function toGrams({ name, amount, unit }, food = findFood(name)?.food ?? null) {
     return perPiece ? value * perPiece : null;
 }
 
-function round(value, digits = 1) {
-    const scale = 10 ** digits;
-    return Math.round(value * scale) / scale;
+function round(value) {
+    return Math.round(value * 10) / 10;
 }
 
 function toRoundedGrams(line, food) {
@@ -198,76 +197,6 @@ function nutritionDelta(before, after) {
     };
 }
 
-const quarter = (value) => Math.max(0.25, Math.round(value * 4) / 4);
-const half = (value) => Math.max(0.5, Math.round(value * 2) / 2);
-
-function roundGrams(value) {
-    if (value >= 100) {
-        return Math.round(value / 5) * 5;
-    }
-    return value >= 10 ? Math.round(value) : Math.max(0.5, half(value));
-}
-
-function roundWeight(value, unit) {
-    if (unit !== 'kg') {
-        return { amount: roundGrams(value), unit };
-    }
-    return value < 1 ? { amount: roundGrams(value * 1000), unit: 'g' } : { amount: round(value, 2), unit };
-}
-
-function roundCount(value) {
-    if (value < 1) {
-        return quarter(value);
-    }
-    return value < 5 ? half(value) : Math.round(value);
-}
-
-// Spoons are re-picked from the volume so 小さじ3 reads 大さじ1 and 大さじ1/3 reads 小さじ1.
-function roundVolume(ml, unit) {
-    if (unit === '大さじ' || unit === '小さじ') {
-        return ml >= 15 ? { amount: half(ml / 15), unit: '大さじ' } : { amount: quarter(ml / 5), unit: '小さじ' };
-    }
-    if (unit === 'カップ') {
-        return ml >= 50 ? { amount: quarter(ml / 200), unit: 'カップ' } : roundVolume(ml, '大さじ');
-    }
-    if (unit === '合') {
-        return { amount: half(ml / 180), unit: '合' };
-    }
-    if (unit === 'L') {
-        return { amount: round(ml / 1000, 2), unit: 'L' };
-    }
-    return { amount: ml >= 100 ? Math.round(ml / 5) * 5 : Math.max(1, Math.round(ml)), unit: 'mL' };
-}
-
-/**
- * Scales one ingredient line by ratio. With grams, anything that can be weighed is written in g.
- * Words like 少々 and lines without an amount are left as they are.
- */
-function scaleIngredient(item, ratio, { grams = false } = {}) {
-    const unit = normalizeUnit(item.unit);
-    const value = item.amount == null ? null : Number(item.amount);
-    if (value == null || !Number.isFinite(value)) {
-        return { ...item, unit };
-    }
-    const definition = unitByName.get(unit);
-    const weight = grams && definition?.group !== 'weight' ? toGrams({ ...item, unit }) : null;
-    if (weight != null) {
-        return { ...item, amount: roundGrams(weight * ratio), unit: 'g' };
-    }
-    const scaled = value * ratio;
-    switch (definition?.group) {
-        case 'weight':
-            return { ...item, ...roundWeight(scaled, unit) };
-        case 'volume':
-            return { ...item, ...roundVolume(scaled * definition.factor, unit) };
-        case 'pinch':
-        case 'word':
-            return { ...item, unit };
-        default:
-            return { ...item, amount: roundCount(scaled), unit };
-    }
-}
-
 module.exports = {
     normalizeUnit,
     parseAmountText,
@@ -277,6 +206,5 @@ module.exports = {
     round,
     toRoundedGrams,
     nutritionOf,
-    nutritionDelta,
-    scaleIngredient
+    nutritionDelta
 };

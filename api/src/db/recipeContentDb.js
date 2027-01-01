@@ -561,7 +561,6 @@ module.exports = {
     listToolsByRecipeIds,
     createContent,
     updateContent,
-    writeIngredients,
     copyContent,
     deleteContent,
     recordCommit,

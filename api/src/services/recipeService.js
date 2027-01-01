@@ -16,7 +16,6 @@ const {
     saveSchema,
     createRecipeSchema,
     updateRecipeSchema,
-    forkSchema,
     searchQuerySchema,
     suggestionQuerySchema,
     ingredientQuerySchema,
@@ -24,7 +23,6 @@ const {
     commentSchema,
     collaboratorSchema,
     collaboratorRoleSchema,
-    commitMessageSchema,
     mergeSchema,
     ownerRecipesQuerySchema,
     listRangeSchema,
@@ -357,26 +355,11 @@ async function createRecipe(ownerId, payload, changeNote) {
     return { ok: true, commit, data: await getSavedRecipe(recipeId, ownerId) };
 }
 
-function portNote(from, to, grams) {
-    const people = from && to && from !== to ? `${from}人分から${to}人分に換算` : null;
-    return [people, grams ? '分量をgにそろえた' : null].filter(Boolean).join('、');
-}
-
-async function forkCheckedRecipe(userId, recipeId, payload = {}) {
+async function forkCheckedRecipe(userId, recipeId) {
     const parent = await requireViewable(recipeId, userId);
-    const input = v.parse(forkSchema, payload);
     await requireRoomForRecipe(userId);
-    const visibility = parent.visibility === 'private' ? 'private' : input.visibility;
-
-    let port = {};
-    if (input.servings != null || input.grams) {
-        const ported = numbers.portContent(await recipeContentDb.readContent(pool, parent.recipe_id), input);
-        port = { servings: ported.servings, ingredients: ported.ingredients };
-    }
-    const note = portNote(parent.servings, port.servings, input.grams);
     const { recipeId: forkId, commit } = await recipeDb.forkRecipe(
-        userId, parent.recipe_id, { title: input.title, visibility, ...port },
-        `${FORK_MESSAGE_PREFIX}${parent.title}」（${parent.username}さん）${note ? `を${note}` : ''}`
+        userId, parent.recipe_id, `${FORK_MESSAGE_PREFIX}${parent.title}」（${parent.username}さん）`
     );
     return { ok: true, commit, data: await getSavedRecipe(forkId, userId) };
 }
@@ -419,9 +402,8 @@ async function updateCheckedRecipe(userId, recipeId, input, { changeNote, expect
     return applyUpdate(userId, recipeId, existing, kept, { message: changeNote, feedNote: changeNote, eventKind: 'update', expectedHead });
 }
 
-async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
+async function restoreCheckedRecipe(userId, recipeId, commitId) {
     const existing = await requireEditable(recipeId, userId, 'を復元する');
-    const { commit_message } = v.parse(commitMessageSchema, payload);
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
     const snapshot = commitRow ? await recipeContentDb.readContent(pool, recipeId, commitId) : null;
@@ -430,10 +412,10 @@ async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     }
     const { title, description, thumbnail, servings, tools, ingredients, steps } = snapshot;
 
-    // Only a message the editor wrote goes to the feed; the generated one would just repeat the card.
+    // The generated message stays out of the feed, where it would just repeat the card.
     return applyUpdate(
         userId, recipeId, existing, { title, description, thumbnail, servings, tools, ingredients, steps },
-        { message: commit_message || `以前の作り方に戻す: ${title}（${commitId.slice(0, 7)}）`, feedNote: commit_message, eventKind: 'restore' }
+        { message: `以前の作り方に戻す: ${title}（${commitId.slice(0, 7)}）`, feedNote: null, eventKind: 'restore' }
     );
 }
 
@@ -943,7 +925,7 @@ async function createCheckedComment(userId, prId, payload = {}) {
 }
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
-    const { commit_message, expected_head } = v.parse(mergeSchema, payload);
+    const { expected_head } = v.parse(mergeSchema, payload);
     const { pullRequest, isTargetOwner } = await requireViewablePullRequest(prId, userId);
     if (!isTargetOwner) {
         throw httpError(403, 'このレシピに提案を取り込む権限がありません');
@@ -954,7 +936,7 @@ async function mergeCheckedPullRequest(userId, prId, payload = {}) {
 
     const mergedProposal = `${pullRequest.title}（${pullRequest.username}さん）`;
     const result = await recipeDb.mergePullRequest(
-        pullRequest, expected_head, userId, commit_message || `提案を取り込み: ${mergedProposal}`, commit_message || mergedProposal
+        pullRequest, expected_head, userId, `提案を取り込み: ${mergedProposal}`, mergedProposal
     );
     if (result.status === 'moved') {
         throw httpError(409, '提案の内容が更新されています。最新の内容を確認してから取り込んでください');

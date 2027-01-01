@@ -1,5 +1,5 @@
 // Grams and salt / 糖質 for recipe contents, their versions and proposals.
-const { findFood, gramsPerMl, toRoundedGrams, nutritionOf, nutritionDelta, scaleIngredient } = require('./foodTable');
+const { findFood, gramsPerMl, toRoundedGrams, nutritionOf, nutritionDelta } = require('./foodTable');
 
 function describeIngredient(item) {
     const match = findFood(item.name);
@@ -26,19 +26,7 @@ function proposalNumbers(contentBefore, contentAfter) {
     return { before, after, delta: nutritionDelta(before, after) };
 }
 
-/**
- * The recipe's ingredients for another number of people. A recipe without servings keeps its amounts.
- * With grams, every amount whose weight is known is written in g.
- */
-function portContent(content, { servings = null, grams = false }) {
-    const target = servings ?? content.servings;
-    const ratio = content.servings && target ? target / content.servings : 1;
-    const ingredients = content.ingredients.map((item) => scaleIngredient(item, ratio, { grams }));
-    return { servings: target ?? null, ingredients };
-}
-
 module.exports = {
-    portContent,
     describeIngredients,
     nutritionFor,
     proposalNumbers

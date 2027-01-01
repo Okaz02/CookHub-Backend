@@ -124,14 +124,6 @@ const updateRecipeSchema = v.object({
     visibility: v.optional(visibility())
 });
 
-// servings ports the recipe to that many people; grams also writes every weighable amount in g.
-const forkSchema = v.object({
-    title: optionalText(255),
-    visibility: v.optional(visibility(), 'private'),
-    servings: servings(),
-    grams: v.optional(v.boolean(), false)
-});
-
 const csv = () => v.optional(
     v.pipe(
         v.string(),
@@ -231,14 +223,7 @@ const collaboratorRoleSchema = v.object({
     role: collaboratorRole
 });
 
-const commitMessageEntries = {
-    commit_message: optionalText(255)
-};
-
-const commitMessageSchema = v.object(commitMessageEntries);
-
 const mergeSchema = v.object({
-    ...commitMessageEntries,
     expected_head: v.pipe(v.string(), v.minLength(1), v.maxLength(64))
 });
 
@@ -272,7 +257,6 @@ module.exports = {
     saveSchema,
     createRecipeSchema,
     updateRecipeSchema,
-    forkSchema,
     listRangeSchema,
     homeListsSchema,
     userListsSchema,
@@ -288,7 +272,6 @@ module.exports = {
     commentSchema,
     collaboratorSchema,
     collaboratorRoleSchema,
-    commitMessageSchema,
     mergeSchema,
     recipeParamsSchema,
     pullRequestParamsSchema,

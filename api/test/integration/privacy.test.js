@@ -15,18 +15,18 @@ test('非公開のレシピの情報', { skip }, async (t) => {
 
     await t.test('非公開になった元レシピの名前・オーナー・ID は、アレンジのどこにも出ない', async () => {
         const secret = await app.save(tanaka, { title: 'ひみつの煮物' });
-        const fork = await app.fork(sato, secret.id, { title: '別の名前', visibility: 'public', servings: 4 });
+        const fork = await app.fork(sato, secret.id);
+        await app.save(sato, { id: fork.id, title: '別の名前', visibility: 'public', servings: 4 });
         await app.call('POST', '/users/sato/follow', { token: suzuki.token });
 
         const before = await get(`/recipes/${fork.id}`);
         assert.equal(before.body.data.parent_recipe_id, secret.id);
-        assert.match(before.body.data.latest_commit.message, /^元のレシピ: 「ひみつの煮物」（tanakaさん）/);
+        assert.match(before.body.data.recent_commits.at(-1).message, /^元のレシピ: 「ひみつの煮物」（tanakaさん）/);
 
         await setVisibility(tanaka, secret.id, 'private', 'ひみつの煮物');
         const pages = [
             `/recipes/${fork.id}`,
             `/recipes/${fork.id}/commits`,
-            `/recipes/${fork.id}/commits/${fork.latest_commit.sha}`,
             `/recipes/${fork.id}/family`,
             '/recipes/home#popular_recipes',
             '/recipes/home#active_recipes',
@@ -43,6 +43,9 @@ test('非公開のレシピの情報', { skip }, async (t) => {
             assert.ok(text.includes('別の名前') || text.includes('アレンジを作成'), page);
             assert.ok(!text.includes('ひみつの煮物') && !text.includes(secret.id), `${page}: ${text.slice(0, 600)}`);
         }
+        const firstVersion = (await get(`/recipes/${fork.id}/commits/${fork.latest_commit.sha}`, suzuki)).body;
+        assert.equal(firstVersion.data.message, 'アレンジを作成');
+        assert.ok(!JSON.stringify(firstVersion).includes(secret.id));
         const family = await get(`/recipes/${fork.id}/family`, suzuki);
         assert.deepEqual(family.body.data.nodes.map((node) => node.variant), ['arrange']);
         const owner = await get(`/recipes/${fork.id}/commits`, tanaka);
@@ -60,7 +63,7 @@ test('非公開のレシピの情報', { skip }, async (t) => {
     await t.test('元レシピが非公開のあいだ、アレンジは公開にできない', async () => {
         const secret = await app.save(tanaka, { title: '門外不出', visibility: 'private' });
         await app.call('POST', `/recipes/${secret.id}/collaborators`, { token: tanaka.token, body: { username: 'sato', role: 'viewer' } });
-        const fork = await app.fork(sato, secret.id, { visibility: 'public' });
+        const fork = await app.fork(sato, secret.id);
         assert.equal(fork.visibility, 'private');
         const refused = await setVisibility(sato, fork.id, 'public', '門外不出');
         assert.equal(refused.status, 403);

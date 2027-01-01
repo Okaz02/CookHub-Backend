@@ -80,12 +80,13 @@ async function startIntegrationApp() {
         return body.data;
     }
 
-    async function fork(user, recipeId, options = {}) {
-        const { status, body } = await app.call('POST', `/recipes/${recipeId}/fork`, { token: user.token, body: options });
+    async function fork(user, recipeId, changes = {}) {
+        const { status, body } = await app.call('POST', `/recipes/${recipeId}/fork`, { token: user.token });
         if (status !== 201) {
             throw Object.assign(new Error(`fork failed: ${status} ${JSON.stringify(body)}`), { status, body });
         }
-        return body.data;
+        const { id, title } = body.data;
+        return Object.keys(changes).length === 0 ? body.data : save(user, { id, title, ...changes });
     }
 
     async function propose(user, forkId, proposal = {}) {

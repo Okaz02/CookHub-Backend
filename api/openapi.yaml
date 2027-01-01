@@ -635,13 +635,6 @@ paths:
       - $ref: '#/components/parameters/CommitId'
     post:
       summary: その時点の内容に戻す（編集できるメンバーのみ）
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                commit_message: { type: [string, 'null'], maxLength: 255 }
       responses:
         '200': { $ref: '#/components/responses/SavedRecipe' }
         default: { $ref: '#/components/responses/Error' }
@@ -788,17 +781,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/RecipeId'
     post:
-      summary: レシピを複製（アレンジ。servings で移植）
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                title: { type: [string, 'null'], maxLength: 255 }
-                visibility: { $ref: '#/components/schemas/Visibility' }
-                servings: { type: [integer, 'null'], minimum: 1, maximum: 99 }
-                grams: { type: boolean }
+      summary: レシピを複製（アレンジ。できたレシピは非公開）
       responses:
         '201': { $ref: '#/components/responses/SavedRecipe' }
         default: { $ref: '#/components/responses/Error' }
@@ -864,7 +847,6 @@ paths:
               required: [expected_head]
               properties:
                 expected_head: { type: string, minLength: 1, maxLength: 64, description: 確認した提案の source_head }
-                commit_message: { type: [string, 'null'], maxLength: 255 }
       responses:
         '200':
           description: 取り込んだ提案

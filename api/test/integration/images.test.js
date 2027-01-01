@@ -89,7 +89,7 @@ test('画像の URL', { skip }, async (t) => {
             assert.ok(!commit.includes(EXTERNAL), commit);
             assert.ok(!commit.includes('"fields":[]'), commit);
         }
-        const restored = await app.call('POST', `/recipes/${recipe.id}/commits/${oldVersion}/restore`, { token: owner.token, body: {} });
+        const restored = await app.call('POST', `/recipes/${recipe.id}/commits/${oldVersion}/restore`, { token: owner.token });
         assert.equal(restored.status, 200);
         assert.match(restored.body.data.latest_commit.message, /^以前の作り方に戻す: /);
         assert.deepEqual(restored.body.data.steps.map((step) => step.body), ['切る', '煮る']);
@@ -99,9 +99,7 @@ test('画像の URL', { skip }, async (t) => {
     await t.test('フォークには外部 URL を写さない', async () => {
         const recipe = (await put(owner, withSteps)).body.data;
         await saveExternalImagesAsBefore(owner, recipe);
-        for (const options of [{}, { servings: 3 }]) {
-            assert.deepEqual(await storedImages(await app.fork(other, recipe.id, options)), [null, null, null]);
-        }
+        assert.deepEqual(await storedImages(await app.fork(other, recipe.id)), [null, null, null]);
     });
 
     await t.test('提案の取り込みでも、外部 URL は元のレシピに入らず、残っていれば消える', async () => {

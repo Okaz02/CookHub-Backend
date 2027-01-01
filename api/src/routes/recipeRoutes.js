@@ -62,7 +62,7 @@ router.get('/:id/commits/:commitId', optionalAuth, recipeReadLimit, byCommit, re
     service.getCheckedRecipeCommit(req.params.id, req.params.commitId, userId)
 )));
 router.post('/:id/commits/:commitId/restore', requireAuth, recipeWriteLimit, byCommit, respond(200, (req, userId) => (
-    service.restoreCheckedRecipe(userId, req.params.id, req.params.commitId, req.body)
+    service.restoreCheckedRecipe(userId, req.params.id, req.params.commitId)
 )));
 
 router.get('/:id/family', optionalAuth, recipeReadLimit, byId, respond(200, (req, userId) => service.getCheckedRecipeFamily(req.params.id, userId)));
@@ -78,7 +78,7 @@ router.delete('/:id/collaborators/:userId', requireAuth, recipeMarkLimit, byColl
     service.removeCheckedCollaborator(userId, req.params.id, req.params.userId)
 )));
 
-router.post('/:id/fork', requireAuth, recipeWriteLimit, byId, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id, req.body)));
+router.post('/:id/fork', requireAuth, recipeWriteLimit, byId, respond(201, (req, userId) => service.forkCheckedRecipe(userId, req.params.id)));
 
 router.post('/:id/pull-request/create', requireAuth, recipePostLimit, byId, respond(201, (req, userId) => service.createCheckedPullRequest(userId, req.params.id, req.body)));
 router.get('/:id/pull-request', optionalAuth, recipeReadLimit, byPullRequest, respond(200, (req, userId) => service.getCheckedPullRequest(req.params.id, userId)));

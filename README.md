@@ -421,7 +421,7 @@ IPv6 は /64 を1つのIPとして数える。
 | DELETE | `/api/recipes/:id` | 必須 | なし | レシピ削除（オーナーのみ） |
 | GET | `/api/recipes/:id/commits?offset=&limit=` | 任意 | なし | 変更履歴の一覧 |
 | GET | `/api/recipes/:id/commits/:commitId` | 任意 | なし | 変更履歴1件の詳細（その時点のレシピを含む） |
-| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | 任意 `commit_message` のみ | その時点の内容に戻す（編集できるメンバーのみ） |
+| POST | `/api/recipes/:id/commits/:commitId/restore` | 必須 | - | その時点の内容に戻す（編集できるメンバーのみ） |
 | GET | `/api/recipes/:id/family` | 任意 | なし | 派生ツリー（家系図） |
 | POST | `/api/recipes/:id/star` | 必須 | なし | いいね |
 | DELETE | `/api/recipes/:id/star` | 必須 | なし | いいねの取り消し |
@@ -429,10 +429,10 @@ IPv6 は /64 を1つのIPとして数える。
 | POST | `/api/recipes/:id/collaborators` | 必須 | 必須 `username` `role` | 共同編集者を追加（オーナーのみ） |
 | PATCH | `/api/recipes/:id/collaborators/:userId` | 必須 | 必須 `role` | 共同編集者の役割の変更（オーナーのみ） |
 | DELETE | `/api/recipes/:id/collaborators/:userId` | 必須 | なし | 共同編集者を外す（オーナー、または本人が抜ける） |
-| POST | `/api/recipes/:id/fork` | 必須 | 任意 `title` `visibility` `servings` `grams` | レシピを複製（アレンジ。`servings` で移植） |
+| POST | `/api/recipes/:id/fork` | 必須 | - | レシピを複製（アレンジ。できたレシピは非公開） |
 | POST | `/api/recipes/:id/pull-request/create` | 必須 | 必須 `title` | 提案の作成（`:id` = 自分のフォーク） |
 | GET | `/api/recipes/:id/pull-request` | 任意 | なし | 提案の詳細と差分（`:id` = **提案のID**） |
-| POST | `/api/recipes/:id/pull-request/merge` | 必須 | 必須 `expected_head` 任意 `commit_message` | 提案の取り込み（`:id` = **提案のID**） |
+| POST | `/api/recipes/:id/pull-request/merge` | 必須 | 必須 `expected_head` | 提案の取り込み（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/close` | 必須 | なし | 提案を見送る（`:id` = **提案のID**） |
 | POST | `/api/recipes/:id/pull-request/comments` | 必須 | 必須 `body` | 提案にコメントする（`:id` = **提案のID**） |
 
@@ -916,8 +916,8 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### POST /api/recipes/:id/commits/:commitId/restore
 
-必要なもの: **編集できるメンバー（オーナーか、役割が `editor` の共同編集者）のトークン**。ボディは**任意**で、読まれるのは `commit_message` だけ
-（省略時は `以前の作り方に戻す: <title>（<sha の先頭7文字>）`）。
+必要なもの: **編集できるメンバー（オーナーか、役割が `editor` の共同編集者）のトークン**。ボディは読まない。
+コミットメッセージは `以前の作り方に戻す: <title>（<sha の先頭7文字>）`。
 
 そのコミット時点の中身（`title` / `description` / `thumbnail` / `servings` / `tools` / `ingredients` / `steps`）で
 レシピを上書きする。公開状態（`visibility`）は今のまま変えない。戻した操作も新しいコミットとして残る。
@@ -997,35 +997,17 @@ Dolt にはコミットしない（`dolt_ignore`）。
 
 ### POST /api/recipes/:id/fork
 
-必要なもの: **トークン**（複製したレシピのオーナーになる）。ボディは**任意**で丸ごと省略できる。
+必要なもの: **トークン**（複製したレシピのオーナーになる）。ボディは読まない。
 `:id` は**複製したい元レシピ**のID。
 
-```json
-{ "title": "肉じゃが（4人分）", "visibility": "public", "servings": 4, "grams": false }
-```
-
 元レシピの中身（タイトル・説明・サムネイル・人数・器具・材料・手順）を `line_id` ごと引き継いで作る。
-`title` を送らなければ元レシピと同じ名前になる。`visibility` のデフォルトは `private` で、
-元レシピが `private` なら常に `private` になり、元をたどった先にほかの人の非公開レシピがあるあいだは公開に変えられない（`403`。途中の非公開のアレンジが消されていても、残っている元をたどる）。元レシピは `parent_recipe_id` に、
+できたレシピの `visibility` は `private`。公開するには `PUT /api/recipes` で変えるが、元をたどった先にほかの人の非公開レシピがあるあいだは公開に変えられない（`403`。途中の非公開のアレンジが消されていても、残っている元をたどる）。元レシピは `parent_recipe_id` に、
 複製した時点のコミットは `base_commit` に残る。コミットメッセージは `元のレシピ: 「<title>」（<owner>さん）`。
 
-`servings`（1〜99）を送ると**移植**になる。材料の量を `servings / 元の人数` 倍にして人数も書き換える
-（元レシピに人数が無ければ量はそのまま）。`grams: true` なら、重さの分かる材料（[塩分と糖質](#塩分と糖質)と同じ辞書）を
-すべて g で書く。量は単位ごとに読みやすく丸める。
-
-| 単位 | 丸め方 |
-| --- | --- |
-| `大さじ` / `小さじ` | 15 mL 以上は大さじの1/2刻み、それ未満は小さじの1/4刻み（小さじ3は大さじ1になる） |
-| `カップ` | 1/4刻み。50 mL 未満は大さじ・小さじにする |
-| `g` / `mL` | 100以上は5刻み、10以上は整数、10未満は0.5刻み（mL は1刻み） |
-| `個` などの数え方 | 1未満は1/4刻み、5未満は1/2刻み、それ以上は整数 |
-| `少々` / `適量` / `つまみ` | 変えない |
-
-コミットメッセージには `を2人分から4人分に換算` のように何をしたかが付く。
-作ったあとに人数・器具を変えても `variant` は `port` になる。
+作ったあとに人数・器具を変えると `variant` は `port` になる。
 
 - `201`: `{ "ok": true, "commit": "...", "data": <複製されたレシピの詳細> }`
-- `400`: 型・長さがスキーマに合わない
+- `400`: `:id` の形が違う
 - `401`: トークンが未指定または無効
 - `404`: 元レシピが無い、または閲覧できない
 - `409`: 既に1000件ある
@@ -1105,7 +1087,7 @@ Dolt にはコミットしない（`dolt_ignore`）。
 `:id` は**提案のID**（レシピIDではない）。
 
 必要なもの: **取り込み先レシピのオーナーのトークン** ＋ **ボディ**。
-`expected_head` は必須で、`commit_message` は任意（省略時は `提案を取り込み: <提案のtitle>（<提案者>さん）`）。
+`expected_head` は必須。コミットメッセージは `提案を取り込み: <提案のtitle>（<提案者>さん）`。
 提案者が author になるコミットのメッセージは `提案: <提案のtitle>`。
 
 `expected_head` には `GET /api/recipes/:id/pull-request` の `source_head` を渡す。確認してから
