@@ -49,7 +49,7 @@ function summarizeIssues(issues) {
 }
 
 const MESSAGE_BY_STATUS = {
-    413: '送った内容が大きすぎます',
+    413: '送った内容が大きすぎます。写真や文章を小さくしてください',
     415: 'この形式の内容は受け取れません'
 };
 
