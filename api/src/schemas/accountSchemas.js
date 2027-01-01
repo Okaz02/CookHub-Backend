@@ -1,6 +1,7 @@
 const v = require('valibot');
 const { isUploadedIconUrl } = require('../utils/imageUrl');
 const { comparableUsername } = require('../utils/comparableUsername');
+const { trimToNull } = require('./recipeSchemas');
 
 const EMOJI = /\p{RGI_Emoji}/gv;
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800[\p{Z}--[ \u3000]]]/v;
@@ -48,17 +49,13 @@ const loginSchema = v.object({
     password: v.pipe(v.string(), v.minLength(1), v.maxLength(72))
 });
 
-const blankToNull = (value) => (typeof value === 'string' && value.trim() === '' ? null : value?.trim() ?? null);
+const clearableText = (...checks) => v.optional(
+    v.pipe(v.nullable(v.string()), v.transform(trimToNull), v.nullable(v.pipe(v.string(), ...checks)))
+);
 
 const profileUpdateSchema = v.object({
-    avatar_url: v.optional(
-        v.pipe(
-            v.nullable(v.string()),
-            v.transform(blankToNull),
-            v.nullable(v.pipe(v.string(), v.maxLength(512), v.check(isUploadedIconUrl, 'the URL of an image uploaded with ?use=icon')))
-        )
-    ),
-    bio: v.optional(v.pipe(v.nullable(v.string()), v.transform(blankToNull), v.nullable(v.pipe(v.string(), v.maxLength(300)))))
+    avatar_url: clearableText(v.maxLength(512), v.check(isUploadedIconUrl, 'the URL of an image uploaded with ?use=icon')),
+    bio: clearableText(v.maxLength(300))
 });
 
 const setupList = (maxItems) => v.optional(

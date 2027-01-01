@@ -25,6 +25,15 @@ const toNumber = (value) => (typeof value === 'string' ? Number(value) : value);
 // NaN from a non-numeric string fails v.number().
 const numeric = (...checks) => v.pipe(v.number('a number'), ...checks);
 
+const optionalNumber = (...checks) => v.optional(
+    v.pipe(
+        v.nullable(v.union([v.string(), v.number()])),
+        v.transform((value) => toNumber(trimToNull(value))),
+        v.nullable(numeric(...checks))
+    ),
+    null
+);
+
 // Limits mirror the column widths; Dolt silently truncates longer values.
 const requiredText = (max) => {
     const limit = max === undefined ? v.maxBytes(TEXT_COLUMN_BYTES) : v.maxLength(max);
@@ -66,14 +75,7 @@ const ingredientSchema = v.pipe(
     v.object({
         id: lineId(),
         name: requiredText(255),
-        amount: v.optional(
-            v.pipe(
-                v.nullable(v.union([v.string(), v.number()])),
-                v.transform((value) => toNumber(trimToNull(value))),
-                v.nullable(numeric(v.minValue(0), v.maxValue(99999999.99)))
-            ),
-            null
-        ),
+        amount: optionalNumber(v.minValue(0), v.maxValue(99999999.99)),
         unit: unit()
     }),
     v.transform((item) => (WORD_UNITS.has(item.unit) ? { ...item, amount: null } : item))
@@ -85,14 +87,7 @@ const stepSchema = v.object({
     image_url: optionalImageUrl()
 });
 
-const servings = () => v.optional(
-    v.pipe(
-        v.nullable(v.union([v.string(), v.number()])),
-        v.transform((value) => toNumber(trimToNull(value))),
-        v.nullable(numeric(v.integer(), v.minValue(1), v.maxValue(99)))
-    ),
-    null
-);
+const servings = () => optionalNumber(v.integer(), v.minValue(1), v.maxValue(99));
 
 const textList = (maxItems) => v.pipe(v.array(requiredText(100)), v.maxLength(maxItems));
 
@@ -271,6 +266,7 @@ const collaboratorParamsSchema = v.object({
 module.exports = {
     MAX_LINES,
     MAX_TOOLS,
+    trimToNull,
     editableAmountsSchema,
     savedRecipeIdSchema,
     saveSchema,
