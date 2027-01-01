@@ -217,12 +217,12 @@ async function describeProfile({ user_id, username, avatar_url, bio }, viewerId)
     return { user_id, username, avatar_url, bio, ...await getAccountStats(user_id, viewerId) };
 }
 
-async function updateProfile(userId, payload) {
-    return { ok: true, data: await updateProfileFields(userId, v.parse(profileUpdateSchema, payload ?? {})) };
+async function updateProfile(userId, payload = {}) {
+    return { ok: true, data: await updateProfileFields(userId, v.parse(profileUpdateSchema, payload)) };
 }
 
 async function listConnections(username, direction, query) {
-    const range = v.parse(listRangeSchema, query ?? {});
+    const range = v.parse(listRangeSchema, query);
     const account = await requireAccount(username);
     const listAccounts = direction === 'followers' ? listFollowers : listFollowing;
     return { ok: true, ...await readListPart((part) => listAccounts(account.user_id, part), range) };
@@ -242,7 +242,7 @@ async function listMyKitchens(userId) {
 }
 
 async function addKitchen(userId, payload) {
-    const kitchen = v.parse(kitchenSchema, payload ?? {});
+    const kitchen = v.parse(kitchenSchema, payload);
     if (await countKitchens(userId) >= MAX_KITCHENS) {
         throw httpError(409, `キッチンは${MAX_KITCHENS}件まで登録できます`);
     }
@@ -251,7 +251,7 @@ async function addKitchen(userId, payload) {
 }
 
 async function editKitchen(userId, kitchenId, payload) {
-    const kitchen = v.parse(kitchenSchema, payload ?? {});
+    const kitchen = v.parse(kitchenSchema, payload);
     const updated = await updateKitchen(userId, kitchenId, kitchen);
     if (!updated) {
         throw httpError(404, 'キッチンが見つかりません');
@@ -267,7 +267,7 @@ async function removeKitchen(userId, kitchenId) {
 }
 
 async function searchUsers(query) {
-    const { q, limit } = v.parse(userSearchSchema, query ?? {});
+    const { q, limit } = v.parse(userSearchSchema, query);
     return { ok: true, data: await searchAccounts(q, limit) };
 }
 

@@ -91,7 +91,7 @@ function toPerson(row) {
     return { user_id: row.user_id, username: row.username, avatar_url: uploadedImageOrNull(row.avatar_url) };
 }
 
-function toRecipe(row, viewerId = null) {
+function toRecipe(row, viewerId) {
     const parentIsVisible = canViewParent(row, viewerId);
     return {
         id: row.public_id,
@@ -105,9 +105,9 @@ function toRecipe(row, viewerId = null) {
         is_fork: row.parent_recipe_id != null,
         parent_recipe_id: parentIsVisible ? row.parent_public_id : null,
         stars_count: Number(row.stars_count),
-        changes_count: Number(row.changes_count ?? 0),
-        arrangements_count: Number(row.arrangements_count ?? 0),
-        last_change: withoutHiddenParent(row.last_change ?? null, parentIsVisible),
+        changes_count: Number(row.changes_count),
+        arrangements_count: Number(row.arrangements_count),
+        last_change: withoutHiddenParent(row.last_change, parentIsVisible),
         created_at: row.created_at,
         updated_at: row.updated_at
     };
@@ -233,8 +233,8 @@ async function readRelatives(recipeId, viewerId) {
 }
 
 // Everything the recipe screen shows, so it needs a single request.
-async function getCheckedRecipeDetail(recipeId, viewerId = null, query = {}) {
-    const range = v.parse(recipeListsSchema, query ?? {});
+async function getCheckedRecipeDetail(recipeId, viewerId, query) {
+    const range = v.parse(recipeListsSchema, query);
     const current = await requireViewable(recipeId, viewerId);
     let relativesRead = null;
     const relatives = () => (relativesRead ??= readRelatives(recipeId, viewerId));
@@ -330,7 +330,7 @@ function fromEditable(editable) {
 }
 
 async function saveRecipe(userId, payload = {}) {
-    const { id, ...editable } = payload ?? {};
+    const { id, ...editable } = payload;
     const publicId = v.parse(savedRecipeIdSchema, id);
     const { commit_message: changeNote, expected_head: expectedHead } = v.parse(saveSchema, editable);
     if (publicId === null) {
@@ -364,7 +364,7 @@ function portNote(from, to, grams) {
 
 async function forkCheckedRecipe(userId, recipeId, payload = {}) {
     const parent = await requireViewable(recipeId, userId);
-    const input = v.parse(forkSchema, payload ?? {});
+    const input = v.parse(forkSchema, payload);
     await requireRoomForRecipe(userId);
     const visibility = parent.visibility === 'private' ? 'private' : input.visibility;
 
@@ -421,7 +421,7 @@ async function updateCheckedRecipe(userId, recipeId, input, { changeNote, expect
 
 async function restoreCheckedRecipe(userId, recipeId, commitId, payload = {}) {
     const existing = await requireEditable(recipeId, userId, 'を復元する');
-    const { commit_message } = v.parse(commitMessageSchema, payload ?? {});
+    const { commit_message } = v.parse(commitMessageSchema, payload);
 
     const commitRow = await recipeContentDb.getCommit(recipeId, commitId);
     const snapshot = commitRow ? await recipeContentDb.readContent(pool, recipeId, commitId) : null;
@@ -444,8 +444,8 @@ async function deleteCheckedRecipe(userId, recipeId) {
 }
 
 // Recipes matching the keyword and setup, and users matching the keyword, in one request.
-async function searchRecipes(query, viewerId = null) {
-    const { q, tools, servings, offset, limit } = v.parse(searchQuerySchema, query ?? {});
+async function searchRecipes(query, viewerId) {
+    const { q, tools, servings, offset, limit } = v.parse(searchQuerySchema, query);
     const [found, userSearch] = await Promise.all([
         readListPart((part) => recipeDb.searchRecipes({ q, tools, servings: servings ?? null }, viewerId, part), { offset, limit }),
         q && offset === 0 ? searchUsers({ q }) : { data: [] }
@@ -465,12 +465,12 @@ async function searchRecipes(query, viewerId = null) {
 }
 
 async function listSetupTags(query) {
-    const { q, limit } = v.parse(suggestionQuerySchema, query ?? {});
+    const { q, limit } = v.parse(suggestionQuerySchema, query);
     return { ok: true, data: await setupTagDb.listSetupTags(q, limit) };
 }
 
 function recognizeIngredient(query) {
-    const { q } = v.parse(ingredientQuerySchema, query ?? {});
+    const { q } = v.parse(ingredientQuerySchema, query);
     return { ok: true, data: { registered: findFood(q)?.exact ?? false } };
 }
 
@@ -482,7 +482,7 @@ function toEvent(row, viewerId) {
         id: row.id,
         kind: row.kind,
         message: withoutHiddenParent(row.message, parentIsVisible),
-        feed_note: withoutHiddenParent(row.feed_note ?? null, parentIsVisible),
+        feed_note: withoutHiddenParent(row.feed_note, parentIsVisible),
         commit: row.commit_hash,
         created_at: row.created_at,
         actor: toPerson(row),
@@ -553,8 +553,8 @@ async function pickArrangeSuggestions(viewerId, ip) {
 }
 
 // Everything the home screen shows, so it needs a single request. Signed-out viewers get no feed.
-async function getHomeSections(viewerId = null, ip = null, query = {}) {
-    const range = v.parse(homeListsSchema, query ?? {});
+async function getHomeSections(viewerId, ip, query) {
+    const range = v.parse(homeListsSchema, query);
     const [lists, arrangeSuggestions] = await Promise.all([
         readScreenLists({
             feed_events: async (part) => (viewerId != null ? await recipeDb.listFeed(viewerId, part) : []).map((row) => toEvent(row, viewerId)),
@@ -570,8 +570,8 @@ async function getHomeSections(viewerId = null, ip = null, query = {}) {
     };
 }
 
-async function listRecipesOfUser(username, viewerId = null, query = {}) {
-    const { sort, ...range } = v.parse(ownerRecipesQuerySchema, query ?? {});
+async function listRecipesOfUser(username, viewerId, query) {
+    const { sort, ...range } = v.parse(ownerRecipesQuerySchema, query);
     const account = await requireAccount(username);
     const readRecipes = async (part) => (
         toRecipes(await recipeDb.listRecipesByOwner(account.user_id, viewerId, { sort, ...part }), viewerId)
@@ -587,8 +587,8 @@ function profileRecipeReaders(ownerId, viewerId) {
     return { original_recipes: readerOf('original'), arrangements: readerOf('arrangement') };
 }
 
-async function getUserPage(username, viewerId = null, query = {}) {
-    const range = v.parse(userListsSchema, query ?? {});
+async function getUserPage(username, viewerId, query) {
+    const range = v.parse(userListsSchema, query);
     const account = await requireAccount(username);
     const [profile, lists] = await Promise.all([
         range.list ? null : describeProfile(account, viewerId),
@@ -597,8 +597,8 @@ async function getUserPage(username, viewerId = null, query = {}) {
     return { ok: true, data: { ...profile, ...lists.data }, has_more: lists.has_more };
 }
 
-async function getOwnPage(account, query = {}) {
-    const range = v.parse(ownListsSchema, query ?? {});
+async function getOwnPage(account, query) {
+    const range = v.parse(ownListsSchema, query);
     const userId = account.user_id;
     const lists = readScreenLists({
         ...profileRecipeReaders(userId, userId),
@@ -627,8 +627,8 @@ async function getOwnPage(account, query = {}) {
 }
 
 // Your recipes grouped the way the post tab shows them: public, private, and others' recipes you co-edit.
-async function listMyRecipes(userId, query = {}) {
-    const range = v.parse(myRecipeListsSchema, query ?? {});
+async function listMyRecipes(userId, query) {
+    const range = v.parse(myRecipeListsSchema, query);
     const ownReader = (kind) => async (part) => (
         toRecipes(await recipeDb.listRecipesByOwner(userId, userId, { kind, ...part }), userId)
     );
@@ -657,7 +657,7 @@ function toCollaborator(row) {
 
 // Members are listed only to members, even for public recipes.
 // The owner also gets the people they follow, to pick new members from.
-async function listCheckedCollaborators(recipeId, viewerId = null) {
+async function listCheckedCollaborators(recipeId, viewerId) {
     const recipe = await requireMember(recipeId, viewerId, 'のメンバーを見る');
     const [rows, followedUsers] = await Promise.all([
         recipeDb.listCollaborators(recipeId),
@@ -670,7 +670,7 @@ async function listCheckedCollaborators(recipeId, viewerId = null) {
 
 async function addCheckedCollaborator(userId, recipeId, payload = {}) {
     const recipe = await requireAdmin(recipeId, userId, 'のメンバーを追加する');
-    const { username, role } = v.parse(collaboratorSchema, payload ?? {});
+    const { username, role } = v.parse(collaboratorSchema, payload);
 
     const account = await accountDb.getAccountByUsername(username);
     if (!account || !account.is_active) {
@@ -696,7 +696,7 @@ async function addCheckedCollaborator(userId, recipeId, payload = {}) {
 
 async function setCheckedCollaboratorRole(userId, recipeId, collaboratorId, payload = {}) {
     await requireAdmin(recipeId, userId, 'のメンバーを変更する');
-    const { role } = v.parse(collaboratorRoleSchema, payload ?? {});
+    const { role } = v.parse(collaboratorRoleSchema, payload);
     if (!await recipeDb.setCollaboratorRole(recipeId, collaboratorId, role)) {
         throw httpError(404, 'メンバーが見つかりません');
     }
@@ -715,8 +715,8 @@ async function removeCheckedCollaborator(userId, recipeId, collaboratorId) {
     return { ok: true, data: { user_id: collaboratorId } };
 }
 
-async function getCheckedRecipeCommits(recipeId, viewerId = null, query = {}) {
-    const range = v.parse(listRangeSchema, query ?? {});
+async function getCheckedRecipeCommits(recipeId, viewerId, query) {
+    const range = v.parse(listRangeSchema, query);
     const current = await requireViewable(recipeId, viewerId);
     const readCommits = async (part) => (
         (await recipeContentDb.listCommits(recipeId, part)).map((row) => toCommit(row, canViewParent(current, viewerId)))
@@ -724,7 +724,7 @@ async function getCheckedRecipeCommits(recipeId, viewerId = null, query = {}) {
     return { ok: true, ...await readListPart(readCommits, range) };
 }
 
-async function getCheckedRecipeCommit(recipeId, commitId, viewerId = null) {
+async function getCheckedRecipeCommit(recipeId, commitId, viewerId) {
     const current = await requireViewable(recipeId, viewerId);
     const row = await recipeContentDb.getCommit(recipeId, commitId);
     if (!row) {
@@ -791,7 +791,7 @@ async function describeFamilyMembers(members, viewerId) {
     });
 }
 
-async function getCheckedRecipeFamily(recipeId, viewerId = null) {
+async function getCheckedRecipeFamily(recipeId, viewerId) {
     const current = await requireViewable(recipeId, viewerId);
     const { members, truncated } = await readVisibleFamily(recipeId, viewerId);
     return { ok: true, data: { current_id: current.public_id, nodes: await describeFamilyMembers(members, viewerId), truncated } };
@@ -807,7 +807,7 @@ function canViewProposedRecipe(row, viewerId) {
         || (row.status === 'open' && viewerId != null && row.target_owner_id === viewerId);
 }
 
-function toPullRequest(row, viewerId = null) {
+function toPullRequest(row, viewerId) {
     const canViewSource = canViewProposedRecipe(row, viewerId);
     const canViewTarget = canView(row.target_owner_id, row.target_collaborator_ids, row.target_is_public, viewerId);
 
@@ -859,7 +859,7 @@ async function createCheckedPullRequest(userId, recipeId, payload = {}) {
         throw httpError(400, '元のレシピから変えたところがありません');
     }
 
-    const input = v.parse(pullRequestSchema, payload ?? {});
+    const input = v.parse(pullRequestSchema, payload);
     const pullRequest = await recipeDb.createPullRequest(recipeId, source.parent_recipe_id, userId, input);
     return { ok: true, data: toPullRequest(pullRequest, userId) };
 }
@@ -879,7 +879,7 @@ async function requireViewablePullRequest(prId, viewerId) {
     return { pullRequest, target, source, isTargetOwner, isProposer };
 }
 
-async function getCheckedPullRequest(prId, viewerId = null) {
+async function getCheckedPullRequest(prId, viewerId) {
     const { pullRequest, target, source, isTargetOwner, isProposer } = await requireViewablePullRequest(prId, viewerId);
 
     const isOpen = pullRequest.status === 'open';
@@ -938,12 +938,12 @@ function toProposalThread(pullRequest, source, commentRows, commitRows, viewerId
 
 async function createCheckedComment(userId, prId, payload = {}) {
     const { pullRequest } = await requireViewablePullRequest(prId, userId);
-    const { body } = v.parse(commentSchema, payload ?? {});
+    const { body } = v.parse(commentSchema, payload);
     return { ok: true, data: toComment(await recipeDb.createComment(pullRequest.id, userId, body)) };
 }
 
 async function mergeCheckedPullRequest(userId, prId, payload = {}) {
-    const { commit_message, expected_head } = v.parse(mergeSchema, payload ?? {});
+    const { commit_message, expected_head } = v.parse(mergeSchema, payload);
     const { pullRequest } = await requireViewablePullRequest(prId, userId);
     await requireAdmin(pullRequest.target_recipe_id, userId, 'に提案を取り込む');
     if (pullRequest.status !== 'open') {
