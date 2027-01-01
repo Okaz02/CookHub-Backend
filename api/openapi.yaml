@@ -114,7 +114,7 @@ paths:
               required: [username, password]
               properties:
                 username: { type: string, minLength: 1, maxLength: 255 }
-                password: { type: string, minLength: 1, maxLength: 72 }
+                password: { type: string, minLength: 1 }
       responses:
         '200': { $ref: '#/components/responses/SignedIn' }
         default: { $ref: '#/components/responses/Error' }

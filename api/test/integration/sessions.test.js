@@ -28,6 +28,15 @@ test('ログインの続き', { skip }, async (t) => {
         }
     });
 
+    await t.test('長すぎるパスワードは、先頭が合っていても、違うパスワードとして断る', async () => {
+        const password = 'a'.repeat(72);
+        await app.registerAndVerify({ username: 'nagai', email: 'nagai@example.com', password });
+        const login = (typed) => app.call('POST', '/accounts/login', { body: { username: 'nagai', password: typed } });
+        assert.equal((await login(password)).status, 200);
+        const refused = await login(`${password}b`);
+        assert.deepEqual([refused.status, refused.body.error], [401, 'ユーザー名またはパスワードが正しくありません']);
+    });
+
     await t.test('Web版のトークンは、JavaScript から読めない Cookie だけで渡す', async () => {
         const response = await webLogin();
         assert.equal('token' in await response.json(), false);

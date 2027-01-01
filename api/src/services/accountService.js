@@ -47,6 +47,8 @@ const { readListPart } = require('../utils/listPart');
 const config = require('../config');
 
 const BCRYPT_ROUNDS = 10;
+// bcrypt ignores everything after 72 bytes, so a longer password would match its own beginning.
+const MAX_PASSWORD_LENGTH = 72;
 const VERIFICATION_CODE_TTL_MINUTES = 15;
 const NAME_OR_EMAIL_TAKEN = 'そのユーザー名またはメールアドレスは既に使われています';
 const WRONG_VERIFICATION_CODE = '確認コードが正しくないか、期限が切れています';
@@ -174,7 +176,8 @@ async function loginAccount(payload) {
     const { username, password } = v.parse(loginSchema, payload);
 
     const credentials = await getAccountCredentialsByUsername(username);
-    const passwordMatched = await bcrypt.compare(password, credentials?.password_hash ?? DUMMY_PASSWORD_HASH);
+    const passwordMatched = await bcrypt.compare(password, credentials?.password_hash ?? DUMMY_PASSWORD_HASH)
+        && password.length <= MAX_PASSWORD_LENGTH;
 
     if (!credentials || !passwordMatched || !credentials.is_active) {
         throw httpError(401, 'ユーザー名またはパスワードが正しくありません');

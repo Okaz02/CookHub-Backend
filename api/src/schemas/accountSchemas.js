@@ -46,7 +46,7 @@ const passwordResetSchema = v.object({
 
 const loginSchema = v.object({
     username: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(255)),
-    password: v.pipe(v.string(), v.minLength(1), v.maxLength(72))
+    password: v.pipe(v.string(), v.minLength(1))
 });
 
 const clearableText = (...checks) => v.optional(
